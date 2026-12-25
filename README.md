@@ -64,14 +64,33 @@ Use Add to create links or folders. Open a folder to add items inside it. The do
 
 ## Matching
 
-Optional local .env file (ignored by Git)
+TZLab Dash matches names and domains against local icons without an API key. For AI suggestions, create a [Gemini API key](https://aistudio.google.com/apikey) and save it in a local `.env` file in the repository root. Git ignores this file.
 
-```
-OPENAI_API_KEY=your-key-here
-OPENAI_MODEL=gpt-4.1-mini
+```dotenv
+AI_PROVIDER=gemini
+GEMINI_API_KEY=your-key-here
+GEMINI_MODEL=gemini-3.1-flash-lite
 ```
 
-After editing .env, run `docker compose up -d` or restart the Node.js process. New links without artwork request an icon on save. Uploading a raster image with a blank name requests a name. The suggestion button also runs matching manually. Existing names and uploaded artwork take precedence. With a key, these actions can incur API charges and send the hostname, typed label and any submitted thumbnail to OpenAI. URL paths and query strings are omitted from the URL field. Without a key or after an API error the server matches names and domains locally. Unrecognized sites get a globe. Uploads without a match can use the filename.
+Only the key is required. Restart Node.js or run `docker compose up -d --build --wait` after changing settings.
+
+| AI_PROVIDER | Behaviour |
+| --- | --- |
+| Unset | Prefer Gemini when its key is present, then OpenAI if only its key is present, otherwise use local matching. |
+| `gemini` | Use `GEMINI_API_KEY` and optional `GEMINI_MODEL` (default `gemini-3.1-flash-lite`). |
+| `openai` | Use `OPENAI_API_KEY` and optional `OPENAI_MODEL` (default `gpt-4.1-mini`). |
+| `local` | Keep matching on the server even when keys are present. |
+
+For Kubernetes, put only these AI settings in a private file outside the repository and create the optional Secret in the dashboard namespace. Restart an existing Deployment to pick up changes.
+
+```sh
+kubectl create secret generic tzlab-dash-ai --from-env-file="$HOME/.tzlab-dash-ai" --dry-run=client -o yaml | kubectl apply -f -
+kubectl rollout restart deployment/tzlab-dash
+```
+
+New links without artwork request an icon on save. Uploading a raster image with a blank name requests a name. You can also select **Suggest name and icon**. Existing names and uploaded artwork take precedence.
+
+AI suggestions send the hostname, typed label and any submitted thumbnail to the selected provider. The server strips credentials, paths, query strings and fragments from the website field. Provider charges and quotas may apply. If the selected key is missing or the request fails, the server matches locally without contacting another provider. Unrecognized sites get a globe. Uploads without a match can use the filename.
 
 Icons come from [Simple Icons](https://simpleicons.org/) and [Lucide](https://lucide.dev/). Brand marks belong to their respective owners.
 
@@ -81,9 +100,10 @@ Icons come from [Simple Icons](https://simpleicons.org/) and [Lucide](https://lu
 - POST /api/items creates an item. Example body `{"name":"Python","url":"https://python.org","parent":null,"image":"/icons/python.svg"}`. Null or omitted URL creates a folder. Parent is a folder ID or null. Images can also be PNG, JPEG or WebP data URLs. Request bodies must be under 500,000 characters.
 - PUT /api/items/:id replaces the fields while preserving type and parent. Include the parent and image to retain them.
 - DELETE /api/items/:id removes the item and any descendants.
-- POST /api/suggest accepts optional name, URL (field `url`) and raster data URL (field `image`). Returns name, icon slug and status. Use `/icons/{slug}.svg` for the image.
+- GET /api/suggest reports the active provider (`gemini`, `openai` or `local`) without exposing credentials.
+- POST /api/suggest accepts optional name, URL (field `url`) and raster data URL (field `image`). Returns name, icon slug, status (`ai`, `offline` or `unavailable`) and the provider if an AI request was attempted. Use `/icons/{slug}.svg` for the image.
 
-Send bodies as application/json. Run `npm test` for offline matching and mocked OpenAI tests.
+Send bodies as application/json. Run `npm test` for offline matching and mocked Gemini and OpenAI tests.
 
 ## Docker and GHCR
 
@@ -95,6 +115,6 @@ docker run -d --name tzlab-dash -p 127.0.0.1:3000:3000 \
   -v tzlab-dash-data:/data tzlab-dash
 ```
 
-Open http://127.0.0.1:3000. If port 3000 is busy, use `-p 127.0.0.1:3001:3000` and visit port 3001. Add `--env-file .env` before the image name for optional OpenAI settings. The volume starts with its own database. The build excludes the host database and .env.
+Open http://127.0.0.1:3000. If port 3000 is busy, use `-p 127.0.0.1:3001:3000` and visit port 3001. Add `--env-file .env` before the image name for optional AI settings. The volume starts with its own database. The build excludes the host database and .env.
 
 The GHCR workflow runs on pushes to main and manual dispatches. It runs tests, builds for Linux amd64 and publishes `ghcr.io/teamzuzu/tzlab-dash:sha-<full-commit-sha>` using the built-in GitHub token. Only main updates `ghcr.io/teamzuzu/tzlab-dash:latest`. Use that image name in place of the final argument to docker run after publication.

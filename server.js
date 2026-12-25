@@ -1,4 +1,4 @@
-import {files,suggest} from './icons.js'
+import {files,suggest,matchingProvider} from './icons.js'
 import {existsSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 if(existsSync('.env')) process.loadEnvFile()
@@ -47,6 +47,7 @@ export const server = createServer(async (req,res)=>{
       return res.end(await readFile(files.get(icon)))
     }
     const suggestion=path==='/api/suggest'
+    if(suggestion && req.method==='GET') return json({provider:matchingProvider()})
     const route = suggestion ? [] : path.match(/^\/api\/items(?:\/(\d+))?$/)
     if(!route){
       const file = path==='/'?'/index.html':path

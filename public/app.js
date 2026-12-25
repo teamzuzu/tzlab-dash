@@ -3,6 +3,8 @@ const $=selector=>document.querySelector(selector)
 const el=(tag,cls='',text='')=>Object.assign(document.createElement(tag),{className:cls,textContent:text})
 const dialog=$('dialog'), title=$('#title'), url=$('#url'), search=$('#search')
 let items=[],editing,folder,image,version=0
+const providerNames={gemini:'Google Gemini',openai:'OpenAI'}
+let matchingHint='Suggestions may send the hostname, name and thumbnail to the configured AI provider.'
 const byId=id=>items.find(i=>i.id===id)
 const children=id=>items.filter(i=>i.parent===id)
 const current=()=>byId(Number(location.hash.slice(1)))?.id??null
@@ -101,7 +103,7 @@ function setType(value){
 function invalidate(){
   version++
   $('#save').disabled=$('#suggest').disabled=false
-  $('#hint').textContent='Suggestions may send the hostname, name and uploaded image to OpenAI.'
+  $('#hint').textContent=matchingHint
   $('#error').textContent=''
 }
 function openForm(item){
@@ -132,7 +134,12 @@ async function suggest(filename=''){
     if(token!==version)return
     if(!title.value.trim()) title.value=result.name||filename
     if(!image?.startsWith('data:')) showImage('/icons/'+result.icon+'.svg')
-    $('#hint').textContent={ai:'OpenAI suggestion',offline:'Local match · OpenAI key not configured',unavailable:'Local match · OpenAI unavailable'}[result.status]
+    const provider=providerNames[result.provider]
+    $('#hint').textContent={
+      ai:provider+' suggestion',
+      offline:'Local match',
+      unavailable:provider+' unavailable. Used local matching.'
+    }[result.status]
   }catch(e){
     if(token===version) $('#hint').textContent=e.message
   }finally{
@@ -197,4 +204,11 @@ $('#remove').onclick=async()=>{
 }
 search.oninput=render
 window.onhashchange=render
+api('suggest').then(({provider})=>{
+  const hint=$('#hint')
+  const previous=matchingHint
+  matchingHint=provider==='local'?'Matching runs locally.':
+    'Suggestions send the hostname, name and any uploaded thumbnail to '+providerNames[provider]+'.'
+  if(hint.textContent===previous) hint.textContent=matchingHint
+}).catch(()=>{}) // Keep the generic disclosure if the provider lookup fails.
 refresh()

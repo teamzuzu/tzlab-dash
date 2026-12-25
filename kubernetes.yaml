@@ -31,6 +31,10 @@ spec:
       containers:
         - name: dashboard
           image: ghcr.io/teamzuzu/tzlab-dash:latest
+          envFrom:
+            - secretRef:
+                name: tzlab-dash-ai
+                optional: true
           env:
             - name: DASH_ORIGIN
               value: http://tzlab-dash.localhost

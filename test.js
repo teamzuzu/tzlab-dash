@@ -1,15 +1,26 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {suggest,files} from './icons.js'
+import {suggest,files,matchingProvider} from './icons.js'
 import {existsSync} from 'node:fs'
+
+test.beforeEach(t=>{
+  const keys=['AI_PROVIDER','OPENAI_API_KEY','GEMINI_API_KEY','GEMINI_MODEL','OPENAI_MODEL','DB_FILE','DASH_ORIGIN']
+  const saved={...process.env}
+  for(const key of keys) delete process.env[key]
+  t.after(()=>{
+    for(const key of keys){
+      if(saved[key]===undefined) delete process.env[key]
+      else process.env[key]=saved[key]
+    }
+  })
+})
 
 test('all icons resolve and local matching works without credentials',async()=>{
   for(const file of files.values()) assert.ok(existsSync(file))
-  delete process.env.OPENAI_API_KEY
   assert.deepEqual(await suggest({url:'https://python.org',name:''}),{name:'Python',icon:'python',status:'offline'})
 })
 
-test('AI sees only hostname, label and thumbnail, with validated fallback',async t=>{
+test('OpenAI sees only hostname, label and thumbnail, with validated fallback',async t=>{
   process.env.OPENAI_API_KEY='mock'
   let input
   const mock=t.mock.method(globalThis,'fetch',async (_,options)=>{
@@ -19,12 +30,11 @@ test('AI sees only hostname, label and thumbnail, with validated fallback',async
   })
   const image='data:image/png;base64,AAAA'
   const args={name:'',url:'https://example.org/private?token=secret',image}
-  assert.deepEqual(await suggest(args),{name:'GitHub',icon:'github',status:'ai'})
+  assert.deepEqual(await suggest(args),{name:'GitHub',icon:'github',status:'ai',provider:'openai'})
   assert.equal(input.input[0].content[1].image_url,image)
   assert.doesNotMatch(JSON.stringify(input),/private|secret/)
   mock.mock.mockImplementation(async()=>new Response(null,{status:429}))
   assert.equal((await suggest(args)).status,'unavailable')
-  delete process.env.OPENAI_API_KEY
 })
 
 test('ingress allows the configured host and same-origin edits',async t=>{
@@ -51,4 +61,67 @@ test('ingress allows the configured host and same-origin edits',async t=>{
   assert.equal(await createFolder('localhost:3001','http://localhost:3001'),201)
   assert.equal(await createFolder('other.example','http://other.example'),403)
   assert.equal(await createFolder('tzlab-dash.localhost','http://other.example'),403)
+})
+
+test('provider selection defaults to Gemini and respects explicit choices',()=>{
+  process.env.OPENAI_API_KEY='openai-test'
+  assert.equal(matchingProvider(),'openai')
+  process.env.GEMINI_API_KEY='gemini-test'
+  assert.equal(matchingProvider(),'gemini')
+  process.env.AI_PROVIDER='openai'
+  assert.equal(matchingProvider(),'openai')
+  process.env.AI_PROVIDER='local'
+  assert.equal(matchingProvider(),'local')
+  process.env.AI_PROVIDER='gemini'
+  delete process.env.GEMINI_API_KEY
+  assert.equal(matchingProvider(),'local')
+})
+
+function geminiResponse(result){
+  return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(result)}]}}]})
+}
+
+test('Gemini identifies uploaded logos without sending full URLs or credentials in the body',async t=>{
+  process.env.GEMINI_API_KEY='gemini-test'
+  const mock=t.mock.method(globalThis,'fetch',async()=>geminiResponse({name:'GitHub',brand:'GitHub',category:'code'}))
+  const args={name:'Source',url:'https://user:password@www.example.org/private?token=secret#fragment',image:'data:image/webp;base64,AAAA'}
+  assert.deepEqual(await suggest(args),{name:'GitHub',icon:'github',status:'ai',provider:'gemini'})
+  const [endpoint,options]=mock.mock.calls[0].arguments
+  assert.equal(endpoint,'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent')
+  assert.equal(options.headers['x-goog-api-key'],'gemini-test')
+  assert.doesNotMatch(options.body,/password|private|secret|fragment|gemini-test/)
+  const {contents,generationConfig}=JSON.parse(options.body)
+  assert.match(contents[0].parts[0].text,/Source.*example\.org/)
+  assert.deepEqual(contents[0].parts[1],{inlineData:{mimeType:'image/webp',data:'AAAA'}})
+  assert.equal(generationConfig.responseMimeType,'application/json')
+  assert.ok(generationConfig.responseJsonSchema.properties.category.enum.includes('code'))
+})
+
+test('Gemini can select a local category icon from text alone',async t=>{
+  process.env.GEMINI_API_KEY='gemini-test'
+  process.env.GEMINI_MODEL='custom-model'
+  const mock=t.mock.method(globalThis,'fetch',async()=>geminiResponse({name:'Music player',brand:'',category:'music'}))
+  assert.equal((await suggest({url:'https://stream.example'})).icon,'topic-music')
+  const [endpoint,options]=mock.mock.calls[0].arguments
+  assert.ok(endpoint.endsWith('/custom-model:generateContent'))
+  assert.equal(JSON.parse(options.body).contents[0].parts.length,1)
+})
+
+test('Gemini failures use local icons without a second provider request',async t=>{
+  process.env.GEMINI_API_KEY='gemini-test'
+  process.env.OPENAI_API_KEY='openai-test'
+  const cases=[
+    ()=>new Response(null,{status:429}),
+    ()=>Response.json({candidates:[]}),
+    ()=>geminiResponse({name:'Example',brand:'',category:'../invalid'}),
+    ()=>{throw new Error('timeout')}
+  ]
+  const mock=t.mock.method(globalThis,'fetch')
+  for(const response of cases){
+    mock.mock.mockImplementation(response)
+    assert.deepEqual(await suggest({url:'https://python.org'}),{
+      name:'Python',icon:'python',status:'unavailable',provider:'gemini'
+    })
+  }
+  assert.equal(mock.mock.callCount(),cases.length)
 })

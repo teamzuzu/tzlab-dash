@@ -1,0 +1,96 @@
+import {files,suggest} from './icons.js'
+import {existsSync} from 'node:fs'
+import {fileURLToPath} from 'node:url'
+if(existsSync('.env')) process.loadEnvFile()
+import {createServer} from 'node:http'
+import {DatabaseSync} from 'node:sqlite'
+import {readFile} from 'node:fs/promises'
+import {sites} from './public/sites.js'
+
+const db = new DatabaseSync(process.env.DB_FILE || 'dashboard.sqlite')
+db.exec('CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, url TEXT, parent INTEGER REFERENCES items ON DELETE CASCADE, image TEXT)')
+const insert = db.prepare('INSERT INTO items(name,url,parent,image) VALUES (?,?,?,?)')
+if (!db.prepare('PRAGMA user_version').get().user_version) {
+  db.exec('BEGIN')
+  function seed(index,parent=null) {
+    const [name,host] = sites[index]
+    insert.run(name,'https://'+host,parent,null)
+  }
+  for(let i=0;i<10;i++) seed(i)
+  for(const [name,indices] of [['Design',[13,10,9,6]],['Work',[5,2,12,6]]]){
+    const folder = insert.run(name,null,null,null).lastInsertRowid
+    indices.forEach(i=>seed(i,folder))
+  }
+  seed(11)
+  seed(14)
+  db.exec('PRAGMA user_version=1; COMMIT')
+}
+const types = {html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'}
+const find = db.prepare('SELECT * FROM items WHERE id=?')
+function check(ok,message='Invalid item',status=400){
+  if(!ok) throw Object.assign(new Error(message),{status})
+}
+export const server = createServer(async (req,res)=>{
+  function json(data,status=200){
+    res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'})
+    res.end(JSON.stringify(data))
+  }
+  try {
+    const path = req.url.split('?')[0]
+    check(/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host),'Invalid host',403)
+    const icon=path.match(/^\/icons\/([a-z0-9-]+)\.svg$/)?.[1]
+    if(files.has(icon)){
+      res.writeHead(200,{'Content-Type':'image/svg+xml','Cache-Control':'public,max-age=86400'})
+      return res.end(await readFile(files.get(icon)))
+    }
+    const suggestion=path==='/api/suggest'
+    const route = suggestion ? [] : path.match(/^\/api\/items(?:\/(\d+))?$/)
+    if(!route){
+      const file = path==='/'?'/index.html':path
+      check(/^\/(?:hills\.svg|index\.html|style\.css|app\.js|sites\.js)$/.test(file),'Not found',404)
+      const data = await readFile(new URL('./public'+file,import.meta.url))
+      res.writeHead(200,{'Content-Type':types[file.split('.').pop()]})
+      return res.end(data)
+    }
+    const id = Number(route[1])
+    if(!suggestion && req.method==='GET' && !route[1]) return json(db.prepare('SELECT * FROM items ORDER BY id').all())
+    check(!req.headers.origin || req.headers.origin==='http://'+req.headers.host,'Invalid origin',403)
+    if(req.method==='DELETE' && id){
+      check(db.prepare('DELETE FROM items WHERE id=?').run(id).changes,'Item missing',404)
+      return json({deleted:id})
+    }
+    check(id ? req.method==='PUT' : req.method==='POST' && !route[1],'Method not allowed',405)
+    check(req.headers['content-type']?.split(';')[0]==='application/json','Expected JSON',415)
+    let body=''
+    req.setEncoding('utf8')
+    for await(const part of req){
+      body+=part
+      check(body.length<500000,'Image too large',413)
+    }
+    const {name="",url=null,parent=null,image=null}=JSON.parse(body) || {}
+    check(typeof name==='string' && (suggestion || name.trim()) && name.length<=100,'Enter a name')
+    check(url===null || (typeof url==='string' && url.length<=4096 && /^https?:\/\//i.test(url) && URL.canParse(url)),'Enter a valid HTTP or HTTPS address')
+    check(image===null || (typeof image==='string' && !suggestion && image.startsWith('/icons/') && image.endsWith('.svg') && files.has(image.slice(7,-4))) || (typeof image==='string' && /^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/]+=*$/.test(image)),'Invalid image')
+    if(suggestion){
+      check(name.trim()||url||image,'Enter a website or name')
+      return json(await suggest({name,url,image}))
+    }
+    check(parent===null || (Number.isSafeInteger(parent) && find.get(parent)?.url===null),'Folder missing')
+    if(id){
+      const item=find.get(id)
+      check(item && item.parent===parent && Boolean(item.url)===Boolean(url),'Cannot change parent or type')
+      db.prepare('UPDATE items SET name=?,url=?,image=? WHERE id=?').run(name.trim(),url,image,id)
+      return json(find.get(id))
+    }
+    return json(find.get(insert.run(name.trim(),url,parent,image).lastInsertRowid),201)
+  }catch(error){
+    const status=error.status || (error instanceof SyntaxError?400:error.code==='ENOENT'?404:500)
+    if(status===500) console.error(error)
+    json({error:error.status?error.message:status===500?'Server error':'Invalid request'},status)
+  }
+})
+if(import.meta.main || process.argv[1]===fileURLToPath(import.meta.url))
+  server.listen(Number(process.env.PORT||3000),process.env.HOST||'127.0.0.1',()=>{
+    const {address,port}=server.address()
+    console.log('http://'+address+':'+port)
+  })

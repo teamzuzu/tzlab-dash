@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TZLab Dash</title><link rel="stylesheet" href="/style.css">
+<body>
+<header><a href="/" class="brand"><svg width="30" height="30" viewBox="0 0 30 30" fill="currentColor"><rect x="1" y="1" width="12" height="12" rx="3"/><rect x="17" y="1" width="12" height="12" rx="3"/><rect x="1" y="17" width="12" height="12" rx="3"/><circle cx="23" cy="23" r="6"/></svg>TZLab Dash</a>
+<label class="search"><svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/></svg><input id="search" type="search" placeholder="Search bookmarks" aria-label="Search bookmarks"></label>
+<button id="add"><b>＋</b> Add</button></header>
+<main><nav></nav><div id="grid"></div><p role="alert" id="message"></p></main>
+<dialog><form>
+<div class="row"><h2></h2><button type="button" id="close" aria-label="Close">×</button></div>
+<div id="tabs"><button type="button" id="link">Link</button><button type="button" id="folder">Folder</button></div>
+<label id="address">Website<input id="url" placeholder="example.com" maxlength="4096"></label>
+<label>Name<input id="title" maxlength="100" required placeholder="Bookmark name"></label>
+<label>Custom image<input type="file" id="file" accept="image/*"></label>
+<div class="row"><img id="preview" hidden alt="Thumbnail"><button type="button" id="clear" hidden>Clear image</button></div>
+<button type="button" id="suggest">✦ Suggest name and icon</button><small id="hint"></small><p id="error" role="alert"></p>
+<div class="row"><button type="button" id="remove">Delete</button><button id="save">Save</button></div>
+</form></dialog>
+<script type="module" src="/app.js"></script></body></html>

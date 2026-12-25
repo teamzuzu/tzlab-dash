@@ -1,0 +1,200 @@
+import {sites} from './sites.js'
+const $=selector=>document.querySelector(selector)
+const el=(tag,cls='',text='')=>Object.assign(document.createElement(tag),{className:cls,textContent:text})
+const dialog=$('dialog'), title=$('#title'), url=$('#url'), search=$('#search')
+let items=[],editing,folder,image,version=0
+const byId=id=>items.find(i=>i.id===id)
+const children=id=>items.filter(i=>i.parent===id)
+const current=()=>byId(Number(location.hash.slice(1)))?.id??null
+async function api(path,method='GET',body){
+  const res=await fetch('/api/'+path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  const data=await res.json()
+  if(!res.ok) throw Error(data.error)
+  return data
+}
+async function refresh(){
+  try{
+    items=await api('items')
+    render()
+  }catch(e){$('#message').textContent=e.message}
+}
+function artwork(item,face){
+  const site=sites.find(([name,host])=>item.url && new URL(item.url).hostname.replace(/^www\./,'')===host)
+  const src=item.image || (site && '/icons/'+site[0].toLowerCase()+'.svg')
+  if(src?.startsWith('data:')){
+    const img=el('img')
+    img.style='width:100%;height:100%;min-height:0;object-fit:contain;grid-area:1/1'
+    img.src=src
+    face.append(img)
+  }else if(src){
+    const logo=el('div','logo')
+    const branded=site && src==='/icons/'+site[0].toLowerCase()+'.svg'
+    face.style.background=branded?site[2]:'#fff'
+    logo.style.setProperty('--icon','url("'+src+'")')
+    logo.style.setProperty('--color',branded?site[3]||'white':'#18395d')
+    if(src==='/icons/google.svg') logo.style.background='conic-gradient(from -44deg,#ea4335 0 24%,#4285f4 24% 50%,#34a853 50% 78%,#fbbc05 78% 95%,#ea4335 95%)'
+    if(src==='/icons/figma.svg') logo.style.background='linear-gradient(#ff6350 33%,#9280ff 33% 66%,#15cd99 66%)'
+    face.append(logo)
+  }else if(!item.url){
+    face.classList.add('collection')
+    const mini=el('section','mini')
+    for(const child of children(item.id).slice(0,4)){
+      const box=el('div')
+      if(child.url || child.image) artwork(child,box)
+      else box.textContent='📁'
+      mini.append(box)
+    }
+    face.append(mini.childElementCount?mini:el('span','','📁'))
+  }else{
+    face.style.background='hsl('+item.id*137+' 53% 43%)'
+    const letter=el('strong','',Array.from(item.name)[0].toUpperCase())
+    letter.style='color:white;font-size:2.5em'
+    face.append(letter)
+  }
+}
+function render(){
+  const grid=$('#grid'), nav=$('nav'), query=search.value.trim().toLowerCase()
+  grid.replaceChildren()
+  nav.replaceChildren()
+  if(current() && !query){
+    for(let i=byId(current());i;i=byId(i.parent)){
+      nav.prepend(' / ',Object.assign(el('a','',i.name),{href:'#'+i.id}))
+    }
+    nav.prepend(Object.assign(el('a','','Home'),{href:'#'}))
+  }
+  const visible=query?items.filter(i=>(i.name+' '+(i.url||'')).toLowerCase().includes(query)):children(current())
+  $('#message').textContent=query&&!visible.length?'No matching bookmarks or folders.':''
+  for(const item of visible){
+    const card=el('article'), a=el('a','tile'), face=el('div','face')
+    a.href=item.url||'#'+item.id
+    if(!item.url) a.onclick=()=>{search.value='';render()}
+    artwork(item,face)
+    const caption=el('div','caption')
+    if(!item.url) caption.append('📁')
+    caption.append(el('span','',item.name))
+    a.append(face,caption)
+    const edit=el('button','edit','•••')
+    edit.setAttribute('aria-label','Edit '+item.name)
+    edit.onclick=()=>openForm(item)
+    card.append(a,edit)
+    grid.append(card)
+  }
+  if(!query){
+    const add=el('button','tile')
+    add.append(el('div','face plus','＋'),el('span','caption','Add new'))
+    add.onclick=()=>openForm()
+    grid.append(add)
+  }
+}
+function showImage(value){
+  image=value
+  $('#preview').hidden=$('#clear').hidden=!image
+  if(value) $('#preview').src=value
+}
+function setType(value){
+  folder=value
+  $('#folder').classList.toggle('active',folder)
+  $('#link').classList.toggle('active',!folder)
+  $('#address').hidden=folder
+  $('h2').textContent=(editing?'Edit ':'Add ')+(folder?'folder':'link')
+}
+function invalidate(){
+  version++
+  $('#save').disabled=$('#suggest').disabled=false
+  $('#hint').textContent='Suggestions may send the hostname, name and uploaded image to OpenAI.'
+  $('#error').textContent=''
+}
+function openForm(item){
+  editing=item
+  $('form').reset()
+  invalidate()
+  $('#tabs').hidden=!!item
+  $('#remove').hidden=!item
+  setType(item && !item.url)
+  title.value=item?.name||''
+  url.value=item?.url||''
+  showImage(item?.image||null)
+  dialog.showModal()
+  const first=folder?title:url
+  first.focus()
+}
+function address(){
+  const v=url.value.trim()
+  return folder||!v?null:/^https?:\/\//i.test(v)?v:'https://'+v
+}
+async function suggest(filename=''){
+  invalidate()
+  const token=version
+  $('#suggest').disabled=$('#save').disabled=true
+  $('#hint').textContent='Finding a match…'
+  try{
+    const result=await api('suggest','POST',{name:title.value,url:address(),image:image?.startsWith('data:')?image:null})
+    if(token!==version)return
+    if(!title.value.trim()) title.value=result.name||filename
+    if(!image?.startsWith('data:')) showImage('/icons/'+result.icon+'.svg')
+    $('#hint').textContent={ai:'OpenAI suggestion',offline:'Local match · OpenAI key not configured',unavailable:'Local match · OpenAI unavailable'}[result.status]
+  }catch(e){
+    if(token===version) $('#hint').textContent=e.message
+  }finally{
+    if(token===version) $('#suggest').disabled=$('#save').disabled=false
+  }
+}
+$('#file').onchange=async e=>{
+  const file=e.target.files[0]
+  if(!file)return
+  invalidate()
+  const token=version
+  $('#save').disabled=$('#suggest').disabled=true
+  try{
+    const bitmap=await createImageBitmap(file)
+    if(token!==version)return
+    const canvas=el('canvas')
+    const scale=Math.min(1,480/Math.max(bitmap.width,bitmap.height))
+    canvas.width=Math.max(1,bitmap.width*scale)
+    canvas.height=Math.max(1,bitmap.height*scale)
+    canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height)
+    bitmap.close()
+    showImage(canvas.toDataURL('image/webp',.88))
+    if(!title.value.trim()){
+      await suggest(file.name.replace(/\.[^.]+$/,'').replace(/[-_]+/g,' ').slice(0,100))
+    }
+  }catch{ $('#error').textContent='Choose a valid raster image.' }
+  finally{if(token===version) $('#save').disabled=$('#suggest').disabled=false}
+}
+$('#clear').onclick=()=>{invalidate();showImage(null);$('#file').value=''}
+$('#link').onclick=()=>{invalidate();setType(false)}
+$('#folder').onclick=()=>{invalidate();setType(true)}
+$('#suggest').onclick=()=>suggest()
+dialog.onclose=invalidate
+$('#close').onclick=()=>dialog.close()
+$('#add').onclick=()=>openForm()
+title.oninput=url.oninput=invalidate
+$('form').onsubmit=async e=>{
+  e.preventDefault()
+  if(!folder&&!address())return $('#error').textContent='Enter a website.'
+  if(!folder && !editing && !image){
+    await suggest()
+    if(!dialog.open || !image)return
+  }
+  $('#save').disabled=true
+  try{
+    await api(editing?'items/'+editing.id:'items',editing?'PUT':'POST',{
+      name:title.value,url:address(),parent:editing?editing.parent:current(),image
+    })
+    dialog.close()
+    search.value=''
+    await refresh()
+  }catch(e){$('#error').textContent=e.message}
+  finally{$('#save').disabled=false}
+}
+$('#remove').onclick=async()=>{
+  if(!confirm('Delete “'+editing.name+'”'+(folder?' and everything inside it':'')+'?'))return
+  try{
+    await api('items/'+editing.id,'DELETE')
+    dialog.close()
+    await refresh()
+  }catch(e){$('#error').textContent=e.message}
+}
+search.oninput=render
+window.onhashchange=render
+refresh()

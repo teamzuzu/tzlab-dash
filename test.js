@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {suggest,files,matchingProvider} from './icons.js'
+import {suggest,files,matchingProvider,matchedImage} from './icons.js'
 import {existsSync} from 'node:fs'
 
 test.beforeEach(t=>{
@@ -17,7 +17,7 @@ test.beforeEach(t=>{
 
 test('all icons resolve and local matching works without credentials',async()=>{
   for(const file of files.values()) assert.ok(existsSync(file))
-  assert.deepEqual(await suggest({url:'https://python.org',name:''}),{name:'Python',icon:'python',status:'offline'})
+  assert.deepEqual(await suggest({url:'https://python.org',name:''}),{name:'Python',icon:'local-python',status:'offline'})
 })
 
 test('OpenAI sees only hostname, label and thumbnail, with validated fallback',async t=>{
@@ -30,7 +30,7 @@ test('OpenAI sees only hostname, label and thumbnail, with validated fallback',a
   })
   const image='data:image/png;base64,AAAA'
   const args={name:'',url:'https://example.org/private?token=secret',image}
-  assert.deepEqual(await suggest(args),{name:'GitHub',icon:'github',status:'ai',provider:'openai'})
+  assert.deepEqual(await suggest(args),{name:'GitHub',icon:'local-github',status:'ai',provider:'openai'})
   assert.equal(input.input[0].content[1].image_url,image)
   assert.doesNotMatch(JSON.stringify(input),/private|secret/)
   mock.mock.mockImplementation(async()=>new Response(null,{status:429}))
@@ -85,7 +85,7 @@ test('Gemini identifies uploaded logos without sending full URLs or credentials 
   process.env.GEMINI_API_KEY='gemini-test'
   const mock=t.mock.method(globalThis,'fetch',async()=>geminiResponse({name:'GitHub',brand:'GitHub',category:'code'}))
   const args={name:'Source',url:'https://user:password@www.example.org/private?token=secret#fragment',image:'data:image/webp;base64,AAAA'}
-  assert.deepEqual(await suggest(args),{name:'GitHub',icon:'github',status:'ai',provider:'gemini'})
+  assert.deepEqual(await suggest(args),{name:'GitHub',icon:'local-github',status:'ai',provider:'gemini'})
   const [endpoint,options]=mock.mock.calls[0].arguments
   assert.equal(endpoint,'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent')
   assert.equal(options.headers['x-goog-api-key'],'gemini-test')
@@ -119,9 +119,37 @@ test('Gemini failures use local icons without a second provider request',async t
   const mock=t.mock.method(globalThis,'fetch')
   for(const response of cases){
     mock.mock.mockImplementation(response)
-    assert.deepEqual(await suggest({url:'https://python.org'}),{
-      name:'Python',icon:'python',status:'unavailable',provider:'gemini'
+    assert.deepEqual(await suggest({url:'https://python.org',image:'data:image/png;base64,AAAA'}),{
+      name:'Python',icon:'local-python',status:'unavailable',provider:'gemini'
     })
   }
   assert.equal(mock.mock.callCount(),cases.length)
+})
+
+test('local filenames, aliases and service subdomains take priority without AI requests',async t=>{
+  process.env.GEMINI_API_KEY='gemini-test'
+  const fetchMock=t.mock.method(globalThis,'fetch',()=>{throw Error('Unexpected request')})
+  for(const [name,icon] of [
+    ['sonar','sonarr'],['SONARR','sonarr'],['SonarQube','sonarqube'],
+    ['Sonarr 4K','sonarr-4k'],['Home Assistant','home-assistant'],
+    ['Amazon Web Services','aws']
+  ]){
+    const result=await suggest({name,url:'http://192.168.0.1:8989'})
+    assert.deepEqual(result,{name,icon:'local-'+icon,status:'offline'})
+    assert.ok(files.has(result.icon))
+  }
+  assert.deepEqual(await suggest({url:'https://sonar.example.net/'}),{
+    name:'Sonarr',icon:'local-sonarr',status:'offline'
+  })
+  assert.equal(fetchMock.mock.callCount(),0)
+})
+
+test('existing bookmarks get artwork without losing custom images',()=>{
+  const item={name:'sonar',url:'http://localhost:8989'}
+  for(const image of [null,'/icons/sonar.svg','/icons/sonarr.svg','/icons/topic-globe.svg']){
+    assert.equal(matchedImage({...item,image}),'/icons/local-sonarr.svg')
+  }
+  for(const image of ['/icons/local-sonarqube.svg','data:image/png;base64,AAAA']){
+    assert.equal(matchedImage({...item,image}),undefined)
+  }
 })

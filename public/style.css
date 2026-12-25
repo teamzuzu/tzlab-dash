@@ -25,7 +25,8 @@ article{position:relative;min-width:0}
 .face{display:grid;place-items:center;aspect-ratio:1.55;width:100%;background:#fff;border-radius:15px;box-shadow:0 3px 5px #123c6529,0 10px 24px #21507c11;transition:transform .16s;overflow:hidden}
 .tile:hover{background:none}
 .tile:hover .face{transform:translateY(-3px)}
-.logo{width:35%;height:60%;object-fit:contain;grid-area:1/1;mask:var(--icon) center/contain no-repeat;background:var(--color)}
+.logo,.artwork{width:35%;height:60%;min-width:0;min-height:0;object-fit:contain;grid-area:1/1}
+.logo{mask:var(--icon) center/contain no-repeat;background:var(--color)}
 .caption{max-width:100%;padding:4px 11px;gap:6px;font-size:14px;background:#ffffffe0;border-radius:20px}
 .caption span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .edit{position:absolute;top:6px;right:6px;padding:4px;width:32px;height:28px;background:#ffffffed;opacity:0}
@@ -33,7 +34,7 @@ article:hover .edit,.edit:focus,.edit:hover{opacity:1;background:white}
 .collection{background:#ffffff91;border:1px solid #fffc}
 .mini{display:grid;grid-template-columns:1fr 1fr;gap:7px;width:46%}
 .mini>div{display:grid;place-items:center;border-radius:8px;aspect-ratio:1.25;background:white;overflow:hidden}
-.mini .logo{width:65%;height:65%}
+.mini .logo,.mini .artwork{width:65%;height:65%}
 .plus{background:#ffffff35;color:#214e74;border:2px dashed #ffffffcf;box-shadow:none;font-size:44px;font-weight:300}
 dialog{width:min(410px,95%);border:none;border-radius:22px;color:inherit;padding:26px}
 dialog::backdrop{background:#0f274466;backdrop-filter:blur(5px)}
@@ -54,3 +55,5 @@ form input{margin-top:6px;font-weight:400}
 @media(max-width:900px){#grid{grid-template-columns:repeat(4,1fr)}}
 @media(max-width:690px){header{flex-wrap:wrap;padding:20px 6%}.search{position:static;transform:none;width:100%;order:3}#grid{grid-template-columns:repeat(3,1fr);gap:20px 12px}.caption{font-size:12px}.face{border-radius:11px}main{margin-top:14px}}
 @media(max-width:480px){#grid{grid-template-columns:repeat(2,1fr)}}
+
+#preview[src^="/icons/local-light-"]{background:#18395d;border-radius:6px}

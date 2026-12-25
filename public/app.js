@@ -22,15 +22,22 @@ async function refresh(){
 }
 function artwork(item,face){
   const site=sites.find(([name,host])=>item.url && new URL(item.url).hostname.replace(/^www\./,'')===host)
-  const src=item.image || (site && '/icons/'+site[0].toLowerCase()+'.svg')
+  const preset=site && '/icons/'+site[0].toLowerCase()+'.svg'
+  const src=(!item.image && preset) || item.matchedImage || item.image
   if(src?.startsWith('data:')){
     const img=el('img')
     img.style='width:100%;height:100%;min-height:0;object-fit:contain;grid-area:1/1'
     img.src=src
     face.append(img)
+  }else if(src?.startsWith('/icons/local-')){
+    const img=el('img','artwork')
+    img.alt=''
+    img.src=src
+    if(src.startsWith('/icons/local-light-')) face.style.background='#18395d'
+    face.append(img)
   }else if(src){
     const logo=el('div','logo')
-    const branded=site && src==='/icons/'+site[0].toLowerCase()+'.svg'
+    const branded=src===preset
     face.style.background=branded?site[2]:'#fff'
     logo.style.setProperty('--icon','url("'+src+'")')
     logo.style.setProperty('--color',branded?site[3]||'white':'#18395d')
@@ -115,7 +122,7 @@ function openForm(item){
   setType(item && !item.url)
   title.value=item?.name||''
   url.value=item?.url||''
-  showImage(item?.image||null)
+  showImage(item?.matchedImage||item?.image||null)
   dialog.showModal()
   const first=folder?title:url
   first.focus()
@@ -208,7 +215,7 @@ api('suggest').then(({provider})=>{
   const hint=$('#hint')
   const previous=matchingHint
   matchingHint=provider==='local'?'Matching runs locally.':
-    'Suggestions send the hostname, name and any uploaded thumbnail to '+providerNames[provider]+'.'
+    'Local icons are checked first. Unmatched links and uploaded thumbnails may send the hostname, name and image to '+providerNames[provider]+'.'
   if(hint.textContent===previous) hint.textContent=matchingHint
 }).catch(()=>{}) // Keep the generic disclosure if the provider lookup fails.
 refresh()

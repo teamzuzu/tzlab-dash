@@ -64,7 +64,13 @@ Use Add to create links or folders. Open a folder to add items inside it. The do
 
 ## Matching
 
-TZLab Dash matches names and domains against local icons without an API key. For AI suggestions, create a [Gemini API key](https://aistudio.google.com/apikey) and save it in a local `.env` file in the repository root. Git ignores this file.
+TZLab Dash first checks bookmark names and hostnames against SVG filenames in `public/icons/`. Matching ignores case, spaces and punctuation. For example, `sonar` and `sonarr` select the Sonarr logo, while `sonarqube` selects SonarQube. A filename match skips the AI request unless you submit an uploaded image for identification.
+
+To add a logo, use a lowercase filename like `my-service.svg` and restart the server. Rebuild the image for container deployments. The optional entries in `public/icons/catalog.json` define aliases, display titles and light artwork that needs a dark tile. Custom uploads take priority.
+
+### Optional AI suggestions
+
+For AI suggestions, create a [Gemini API key](https://aistudio.google.com/apikey) and save it in a local `.env` file in the repository root. Git ignores this file.
 
 ```dotenv
 AI_PROVIDER=gemini
@@ -92,11 +98,11 @@ New links without artwork request an icon on save. Uploading a raster image with
 
 AI suggestions send the hostname, typed label and any submitted thumbnail to the selected provider. The server strips credentials, paths, query strings and fragments from the website field. Provider charges and quotas may apply. If the selected key is missing or the request fails, the server matches locally without contacting another provider. Unrecognized sites get a globe. Uploads without a match can use the filename.
 
-Icons come from [Simple Icons](https://simpleicons.org/) and [Lucide](https://lucide.dev/). Brand marks belong to their respective owners.
+The bundled SVG collection is supplemented by [Simple Icons](https://simpleicons.org/) and [Lucide](https://lucide.dev/). Brand marks belong to their respective owners.
 
 ## JSON API
 
-- GET /api/items lists the dashboard.
+- GET /api/items lists the dashboard. An optional `matchedImage` path lets older bookmarks display matching artwork without changing their saved image.
 - POST /api/items creates an item. Example body `{"name":"Python","url":"https://python.org","parent":null,"image":"/icons/python.svg"}`. Null or omitted URL creates a folder. Parent is a folder ID or null. Images can also be PNG, JPEG or WebP data URLs. Request bodies must be under 500,000 characters.
 - PUT /api/items/:id replaces the fields while preserving type and parent. Include the parent and image to retain them.
 - DELETE /api/items/:id removes the item and any descendants.

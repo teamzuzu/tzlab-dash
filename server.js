@@ -1,4 +1,4 @@
-import {files,suggest,matchingProvider} from './icons.js'
+import {files,suggest,matchingProvider,matchedImage} from './icons.js'
 import {existsSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 if(existsSync('.env')) process.loadEnvFile()
@@ -43,8 +43,13 @@ export const server = createServer(async (req,res)=>{
     check(viaIngress || /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host),'Invalid host',403)
     const icon=path.match(/^\/icons\/([a-z0-9-]+)\.svg$/)?.[1]
     if(files.has(icon)){
-      res.writeHead(200,{'Content-Type':'image/svg+xml','Cache-Control':'public,max-age=86400'})
-      return res.end(await readFile(files.get(icon)))
+      const svg=await readFile(files.get(icon))
+      res.writeHead(200,{
+        'Content-Type':'image/svg+xml',
+        'Cache-Control':'public,max-age=86400',
+        'Content-Security-Policy':"sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+      })
+      return res.end(svg)
     }
     const suggestion=path==='/api/suggest'
     if(suggestion && req.method==='GET') return json({provider:matchingProvider()})
@@ -57,7 +62,11 @@ export const server = createServer(async (req,res)=>{
       return res.end(data)
     }
     const id = Number(route[1])
-    if(!suggestion && req.method==='GET' && !route[1]) return json(db.prepare('SELECT * FROM items ORDER BY id').all())
+    if(!suggestion && req.method==='GET' && !route[1]){
+      const items=db.prepare('SELECT * FROM items ORDER BY id').all()
+      for(const item of items) item.matchedImage=matchedImage(item)
+      return json(items)
+    }
     check(!origin || origin === (viaIngress ? dashboardOrigin.origin : 'http://'+host),'Invalid origin',403)
     if(req.method==='DELETE' && id){
       check(db.prepare('DELETE FROM items WHERE id=?').run(id).changes,'Item missing',404)

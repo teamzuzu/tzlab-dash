@@ -66,7 +66,9 @@ Use Add to create links or folders. Open a folder to add items inside it. The do
 
 ## Matching
 
-With an AI key, **Find logo and suggest name** asks Gemini or OpenAI to identify the product, its [Dashboard Icons](https://github.com/homarr-labs/dashboard-icons) filename and its official domain. The server looks for a PNG on jsDelivr and a favicon through Google. It checks the downloaded files, prefers colour and then resolution, and previews the best match. Use **Use alternative** to switch when both sources return usable images.
+For folders, **Suggest folder icon** chooses a category instead of looking up a product logo. Common titles such as Media and Music use colour icons directly. Other titles can use AI to choose a category. To replace a previously suggested logo, edit the folder, click **Suggest folder icon**, then **Save**. Custom uploads are preserved.
+
+For links with an AI key, **Find logo and suggest name** asks Gemini or OpenAI to identify the product, its [Dashboard Icons](https://github.com/homarr-labs/dashboard-icons) filename and its official domain. The server looks for a PNG on jsDelivr and a favicon through Google. It checks the downloaded files, prefers colour and then resolution, and previews the best match. Use **Use alternative** to switch when both sources return usable images.
 
 New links without artwork also run this lookup on save. To refresh an existing bookmark, open its edit menu and click **Find logo and suggest name**, then **Save**. The selected logo is saved as a WebP thumbnail in SQLite, so opening the dashboard doesn't repeat the lookup. Existing bookmarks are not sent for bulk processing.
 
@@ -98,7 +100,7 @@ kubectl create secret generic tzlab-dash-ai --from-env-file="$HOME/.tzlab-dash-a
 kubectl rollout restart deployment/tzlab-dash
 ```
 
-AI suggestions send the hostname, typed label and any submitted thumbnail to the selected provider, even for known bookmarks. Credentials, paths, query strings and fragments are stripped from the website field. Provider charges and quotas may apply. A custom upload is preserved. Uploading a raster image with a blank name requests a name, and skips online artwork downloads.
+AI requests send the hostname (links only), typed label and any submitted thumbnail to the selected provider, even for known bookmarks. Credentials, paths, query strings and fragments are stripped from the website field. Provider charges and quotas may apply. A custom upload is preserved. Uploading a raster image with a blank name requests a name, and skips online artwork downloads.
 
 Logo lookups send the model's product slug to jsDelivr and its suggested public domain to Google's favicon service. The server only contacts those fixed image hosts, rejects redirects and ignores arbitrary URLs. The model can misidentify products, so check the preview. Use `AI_PROVIDER=local` to disable all external lookups.
 
@@ -120,7 +122,7 @@ On startup, `suggestion.config` reports the requested and active providers, mode
 
 | Log entry | What it means |
 | --- | --- |
-| `suggestion.result` with `status=offline` | No AI call. Check `reason` for a missing key, invalid provider or local-only mode. |
+| `suggestion.result` with `status=offline` | No AI call. Check `reason` for a known folder label, missing key, invalid provider or local-only mode. |
 | `ai.request` | An outbound request is starting. Find the result with the same `requestId`. |
 | `artwork.lookup` | Each image source reports success, dimensions and whether colour was detected, or a failure reason. |
 | `suggestion.result` with `status=ai` | A valid response arrived. Check `brandMatch`, `nameMatch`, `category` and `selectedBy` to see how the app chose the icon. |
@@ -138,7 +140,7 @@ Logs include matched icon identifiers and categories. They omit API keys, bookma
 - PUT /api/items/:id replaces the fields while preserving type and parent. Include the parent, image and any imageSource to retain them.
 - DELETE /api/items/:id removes the item and any descendants.
 - GET /api/suggest reports the active provider (`gemini`, `openai` or `local`) without exposing credentials.
-- POST /api/suggest accepts optional name, URL (field `url`) and raster data URL (field `image`). Returns name, icon slug, status (`ai`, `offline` or `unavailable`) and the provider if an AI request was attempted. For an online match, store the returned `image` data URL and `imageSource` (`dashboard-icons` or `google-favicon`) together on the item. The optional `alternative` contains another such pair. Otherwise use `/icons/{slug}.svg` or keep the uploaded image.
+- POST /api/suggest accepts `kind` (`link` by default, or `folder` without a URL), optional name, URL (field `url`) and raster data URL (field `image`). Returns name, icon slug, status (`ai`, `offline` or `unavailable`) and the provider if an AI request was attempted. For an online match, store the returned `image` data URL and `imageSource` (`dashboard-icons` or `google-favicon`) together on the item. The optional `alternative` contains another such pair. Otherwise use `/icons/{slug}.svg` or keep the uploaded image.
 
 Send bodies as application/json. Run `npm test` for offline matching and mocked Gemini and OpenAI tests.
 

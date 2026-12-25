@@ -90,14 +90,15 @@ export const server = createServer(async (req,res)=>{
       body+=part
       check(body.length<500000,'Image too large',413)
     }
-    const {name="",url=null,parent=null,image=null,imageSource=null}=JSON.parse(body) || {}
+    const {name="",url=null,parent=null,image=null,imageSource=null,kind="link"}=JSON.parse(body) || {}
     check(typeof name==='string' && (suggestion || name.trim()) && name.length<=100,'Enter a name')
     check(url===null || (typeof url==='string' && url.length<=4096 && /^https?:\/\//i.test(url) && URL.canParse(url)),'Enter a valid HTTP or HTTPS address')
     check(image===null || (typeof image==='string' && !suggestion && image.startsWith('/icons/') && image.endsWith('.svg') && files.has(image.slice(7,-4))) || (typeof image==='string' && /^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/]+=*$/.test(image)),'Invalid image')
     check(imageSource===null || (!suggestion && imageSources.includes(imageSource) && image?.startsWith('data:image/webp;base64,')),'Invalid image source')
     if(suggestion){
+      check(kind==='link' || (kind==='folder' && !url),'Invalid suggestion kind')
       check(name.trim()||url||image,'Enter a website or name')
-      return json(await suggest({name,url,image},shutdown.signal))
+      return json(await suggest({name,url,image,kind},shutdown.signal))
     }
     check(parent===null || (Number.isSafeInteger(parent) && find.get(parent)?.url===null),'Folder missing')
     if(id){

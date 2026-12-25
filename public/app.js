@@ -5,6 +5,8 @@ const dialog=$('dialog'), title=$('#title'), url=$('#url'), search=$('#search')
 let items=[],editing,folder,image,imageSource,alternative,version=0
 const sourceNames={'dashboard-icons':'Dashboard Icons','google-favicon':'Google favicon'}
 const providerNames={gemini:'Google Gemini',openai:'OpenAI'}
+const localHint='Matching runs locally.'
+let folderHint='Suggestions may send the folder name and any upload to the configured AI provider.'
 let matchingHint='Suggestions may send the hostname, name and thumbnail to the configured AI provider.'
 const byId=id=>items.find(i=>i.id===id)
 const children=id=>items.filter(i=>i.parent===id)
@@ -114,7 +116,10 @@ $('#alternate').onclick=()=>{
   $('#hint').textContent='Logo from '+sourceNames[imageSource]
 }
 function setType(value){
-  folder=value
+  if(Boolean(folder)!==Boolean(value) && (imageSource || image?.startsWith('/icons/'))) showImage(null)
+  folder=Boolean(value)
+  $('#suggest').textContent=folder?'✦ Suggest folder icon':'✦ Find logo and suggest name'
+  title.placeholder=folder?'Folder name':'Bookmark name'
   $('#folder').classList.toggle('active',folder)
   $('#link').classList.toggle('active',!folder)
   $('#address').hidden=folder
@@ -123,7 +128,7 @@ function setType(value){
 function invalidate(){
   version++
   $('#save').disabled=$('#suggest').disabled=false
-  $('#hint').textContent=matchingHint
+  $('#hint').textContent=folder?folderHint:matchingHint
   $('#error').textContent=''
 }
 function openForm(item){
@@ -151,7 +156,7 @@ async function suggest(filename=''){
   $('#hint').textContent='Finding a match…'
   const upload=!imageSource && image?.startsWith('data:')?image:null
   try{
-    const result=await api('suggest','POST',{name:title.value,url:address(),image:upload})
+    const result=await api('suggest','POST',{kind:folder?'folder':'link',name:title.value,url:address(),image:upload})
     if(token!==version)return
     if(!title.value.trim()) title.value=result.name||filename
     const provider=providerNames[result.provider]
@@ -160,6 +165,9 @@ async function suggest(filename=''){
       $('#hint').textContent=provider+' · Logo from '+sourceNames[result.imageSource]
     }else if(upload){
       $('#hint').textContent=result.status==='ai'?provider+' suggestion · Kept your upload.':'Kept your upload. Used local matching.'
+    }else if(folder){
+      showImage('/icons/'+result.icon+'.svg')
+      $('#hint').textContent=result.status==='unavailable'?provider+' unavailable. Used a local folder icon.':'Folder icon suggested.'
     }else if(imageSource){
       $('#hint').textContent='No new logo found. Kept the existing image.'
     }else{
@@ -199,8 +207,8 @@ $('#file').onchange=async e=>{
   finally{if(token===version) $('#save').disabled=$('#suggest').disabled=false}
 }
 $('#clear').onclick=()=>{invalidate();showImage(null);$('#file').value=''}
-$('#link').onclick=()=>{invalidate();setType(false)}
-$('#folder').onclick=()=>{invalidate();setType(true)}
+$('#link').onclick=()=>{setType(false);invalidate()}
+$('#folder').onclick=()=>{setType(true);invalidate()}
 $('#suggest').onclick=()=>suggest()
 dialog.onclose=invalidate
 $('#close').onclick=()=>dialog.close()
@@ -236,9 +244,10 @@ search.oninput=render
 window.onhashchange=render
 api('suggest').then(({provider})=>{
   const hint=$('#hint')
-  const previous=matchingHint
-  matchingHint=provider==='local'?'Matching runs locally.':
+  const previous=folder?folderHint:matchingHint
+  folderHint=provider==='local'?localHint:providerNames[provider]+' can suggest a category from the folder name or upload when needed.'
+  matchingHint=provider==='local'?localHint:
     providerNames[provider]+' receives the hostname, name and any upload. Logo lookup uses jsDelivr and Google.'
-  if(hint.textContent===previous) hint.textContent=matchingHint
+  if(hint.textContent===previous) hint.textContent=folder?folderHint:matchingHint
 }).catch(()=>{}) // Keep the generic disclosure if the provider lookup fails.
 refresh()

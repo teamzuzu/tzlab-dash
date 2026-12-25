@@ -128,6 +128,7 @@ test('Gemini can select a local category icon from text alone',async t=>{
   assert.equal((await suggest({url:'https://stream.example'})).icon,'topic-music')
   const [endpoint,options]=mock.mock.calls[0].arguments
   assert.ok(endpoint.endsWith('/custom-model:generateContent'))
+  assert.doesNotMatch(options.body,/sonar/i)
   assert.equal(JSON.parse(options.body).contents[0].parts.length,1)
 })
 
@@ -320,4 +321,32 @@ test('shutdown cancels pending AI requests and logo downloads',async t=>{
   assert.deepEqual(await artwork,[])
   assert.equal(mock.mock.callCount(),3)
   assert.deepEqual(events.map(event=>event.reason),['cancelled','cancelled'])
+})
+
+test('Media folders get colour video artwork without product lookup, even with an AI key',async t=>{
+  const mock=t.mock.method(globalThis,'fetch',()=>{throw Error('Unexpected request')})
+  for(const provider of ['local','openai','gemini']){
+    process.env.AI_PROVIDER=provider
+    process.env.OPENAI_API_KEY='mock'
+    process.env.GEMINI_API_KEY='mock'
+    const result=await suggest({kind:'folder',name:'Media',url:null})
+    assert.equal(result.icon,'local-video')
+    assert.ok(files.has(result.icon))
+    assert.equal(result.name,'Media')
+  }
+  assert.equal(mock.mock.callCount(),0)
+})
+
+test('a folder ignores invented brands and downloads no product logos',async t=>{
+  process.env.GEMINI_API_KEY='mock'
+  const mock=t.mock.method(globalThis,'fetch',async()=>geminiResponse({
+    name:'Sonarr',brand:'Sonarr',logoSlug:'sonarr',domain:'sonarr.tv',category:'video'
+  }))
+  const result=await suggest({kind:'folder',name:'Movie night'})
+  assert.deepEqual(result,{name:'Movie night',icon:'local-video',status:'ai',provider:'gemini'})
+  assert.equal(mock.mock.callCount(),1)
+  const body=JSON.parse(mock.mock.calls[0].arguments[1].body)
+  assert.deepEqual(body.generationConfig.responseJsonSchema.required,['name','category'])
+  assert.match(body.contents[0].parts[0].text,/bookmark folder/)
+  assert.doesNotMatch(mock.mock.calls[0].arguments[1].body,/sonar/i)
 })

@@ -44,7 +44,9 @@ Open [tzlab-dash.localhost](http://tzlab-dash.localhost). The Ingress forwards a
 
 Without a controller, run `kubectl port-forward svc/tzlab-dash 3001:80` and open [localhost:3001](http://127.0.0.1:3001).
 
-Keep one replica. Updates stop the old pod before the new one opens SQLite on the 1 GiB volume. To remove the app and keep bookmarks, run `kubectl delete ingress,service,deployment tzlab-dash`. Deleting the entire manifest also deletes the storage claim.
+Keep one replica. Updates stop the old pod before the new one opens SQLite on the 1 GiB volume. On SIGTERM or SIGINT the server stops accepting requests, cancels outbound AI and icon downloads, and gives active requests up to three seconds to finish before closing remaining connections. It closes SQLite and logs `shutdown.complete` with the elapsed time. The Deployment allows five seconds for termination.
+
+To remove the app and keep bookmarks, run `kubectl delete ingress,service,deployment tzlab-dash`. Deleting the entire manifest also deletes the storage claim.
 
 ## Run directly with Node.js
 

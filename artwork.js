@@ -26,8 +26,8 @@ function candidates({logoSlug,domain}){
 }
 
 const maxBytes=1024*1024
-async function download(url){
-  const res=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(4500)})
+async function download(url,signal){
+  const res=await fetch(url,{redirect:'error',signal})
   if(!res.ok || res.headers.get('content-type')?.split(';')[0]!=='image/png' ||
      Number(res.headers.get('content-length'))>maxBytes){
     await res.body?.cancel()
@@ -62,15 +62,17 @@ async function download(url){
   return {image:'data:image/webp;base64,'+buffer.toString('base64'),width,height,colour:colour>visible*0.02}
 }
 
-export async function findArtwork(result,log){
+export async function findArtwork(result,log,signal){
   const sources=candidates(result)
   if(!sources.length) log({success:false,reason:'no_valid_lookup_terms'})
+  const timeout=AbortSignal.timeout(4500)
+  const lookupSignal=signal?AbortSignal.any([signal,timeout]):timeout
   const matches=await Promise.all(sources.map(async ({source,url})=>{
     let outcome
     try{
-      outcome=await download(url)
+      outcome=await download(url,lookupSignal)
     }catch(error){
-      outcome={reason:error.name==='TimeoutError'?'timeout':'fetch_or_decode_failed'}
+      outcome={reason:signal?.aborted?'cancelled':error.name==='TimeoutError'?'timeout':'fetch_or_decode_failed'}
     }
     const {image,...details}=outcome
     log({source,...details,success:Boolean(image)})

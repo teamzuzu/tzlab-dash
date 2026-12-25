@@ -24,6 +24,7 @@ spec:
       labels:
         app: tzlab-dash
     spec:
+      terminationGracePeriodSeconds: 5
       nodeSelector:
         kubernetes.io/arch: amd64
       securityContext:

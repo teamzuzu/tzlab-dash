@@ -93,10 +93,10 @@ export function logMatchingConfig(){
 
 class SuggestionError extends Error {}
 
-async function post(url,headers,body,trace){
+async function post(url,headers,body,trace,signal){
   logMatching('ai.request',trace)
   const response=await fetch(url,{
-    method:'POST',signal:AbortSignal.timeout(15000),
+    method:'POST',signal,
     headers:{...headers,'Content-Type':'application/json'},
     body:JSON.stringify(body)
   })
@@ -112,7 +112,7 @@ async function post(url,headers,body,trace){
   return response.json()
 }
 
-async function gemini(prompt,image,trace){
+async function gemini(prompt,image,trace,signal){
   const {model}=trace
   const parts=[{text:prompt}]
   if(image){
@@ -138,7 +138,7 @@ async function gemini(prompt,image,trace){
           required:['name','brand','category','logoSlug','domain']
         }
       }
-    },trace
+    },trace,signal
   )
   const candidate=result?.candidates?.[0]
   if(result?.promptFeedback?.blockReason) throw new SuggestionError('blocked')
@@ -147,12 +147,12 @@ async function gemini(prompt,image,trace){
   return candidate.content.parts.filter(part=>!part.thought).map(part=>part.text).join('')
 }
 
-async function openai(prompt,image,trace){
+async function openai(prompt,image,trace,signal){
   const content=[{type:'input_text',text:prompt}]
   if(image) content.push({type:'input_image',image_url:image,detail:'low'})
   const result=await post('https://api.openai.com/v1/responses',
     {Authorization:'Bearer '+process.env.OPENAI_API_KEY},
-    {model:trace.model,store:false,input:[{role:'user',content}],text:{format:{type:'json_object'}}},trace
+    {model:trace.model,store:false,input:[{role:'user',content}],text:{format:{type:'json_object'}}},trace,signal
   )
   if(result?.status==='incomplete') throw new SuggestionError('incomplete')
   const part=result?.output?.find(item=>item.type==='message')?.content?.[0]
@@ -163,6 +163,7 @@ async function openai(prompt,image,trace){
 
 function failureReason(error){
   if(error instanceof SuggestionError) return error.message
+  if(error?.name==='AbortError') return 'cancelled'
   if(error?.name==='TimeoutError') return 'timeout'
   if(error instanceof SyntaxError) return 'invalid_json'
   if(['ENOTFOUND','EAI_AGAIN','ECONNREFUSED','ECONNRESET','ETIMEDOUT'].includes(error?.cause?.code)){
@@ -171,7 +172,7 @@ function failureReason(error){
   return 'request_failed'
 }
 
-export async function suggest({name='',url,image}){
+export async function suggest({name='',url,image},signal){
   const host=url?new URL(url).hostname.replace(/^www\./,''):''
   const site=host.split('.').at(-2) || host
   const found=filenameMatch(name,host)
@@ -202,13 +203,14 @@ export async function suggest({name='',url,image}){
     'Data '+JSON.stringify({name,host})
   try {
     const generate=provider==='gemini'?gemini:openai
-    const result=JSON.parse(await generate(prompt,image,trace))
+    const timeout=AbortSignal.timeout(15000)
+    const result=JSON.parse(await generate(prompt,image,trace,signal?AbortSignal.any([signal,timeout]):timeout))
     if(typeof result?.name!=='string'||!result.name.trim()||typeof result.brand!=='string'||!categories.includes(result.category)){
       throw new SuggestionError('invalid_suggestion')
     }
     const [best,alternative]=image?[]:await findArtwork(result,details=>{
       logMatching('artwork.lookup',{requestId:trace.requestId,...details})
-    })
+    },signal)
     const brand=match(result.brand)
     const title=match(result.name)
     const icon=(brand||title||local)?.icon||'topic-'+result.category

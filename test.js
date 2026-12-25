@@ -299,3 +299,25 @@ test('unusable remote images fall back to local artwork without losing the AI re
   assert.deepEqual(result,{name:'Python docs',icon:'local-python',status:'ai',provider:'openai'})
   assert.deepEqual(logEntries().filter(r=>r.event==='artwork.lookup').map(r=>r.reason).sort(),['invalid_image','too_small'])
 })
+
+test('shutdown cancels pending AI requests and logo downloads',async t=>{
+  process.env.GEMINI_API_KEY='mock'
+  const pending=(_url,{signal})=>new Promise((resolve,reject)=>{
+    signal.throwIfAborted()
+    signal.addEventListener('abort',()=>reject(signal.reason),{once:true})
+  })
+  const mock=t.mock.method(globalThis,'fetch',pending)
+  const provider=new AbortController()
+  const suggestion=suggest({name:'sonar'},provider.signal)
+  provider.abort()
+  assert.equal((await suggestion).status,'unavailable')
+  assert.equal(logEntries().at(-1).reason,'cancelled')
+
+  const downloads=new AbortController()
+  const events=[]
+  const artwork=findArtwork({logoSlug:'sonarr',domain:'sonarr.tv'},event=>events.push(event),downloads.signal)
+  downloads.abort()
+  assert.deepEqual(await artwork,[])
+  assert.equal(mock.mock.callCount(),3)
+  assert.deepEqual(events.map(event=>event.reason),['cancelled','cancelled'])
+})

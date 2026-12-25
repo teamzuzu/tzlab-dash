@@ -1,6 +1,12 @@
-# TZLab Dash
+<h1 align="center">
+  <img src="docs/images/logo.svg" width="84" height="84" alt="">
+  <br>
+  TZLab Dash
+</h1>
 
 TZLab Dash is a self-hosted bookmark dashboard with searchable tiles, nested folders, custom thumbnails and optional AI icon matching. The web UI and JSON API share a SQLite database.
+
+![TZLab Dash with a bookmark search bar, colorful website tiles, and previews of the Design and Work folders](docs/images/dashboard.png)
 
 **Keep the dashboard on localhost.** Everyone who can access it can view and edit the same bookmarks. There are no user accounts.
 
@@ -24,6 +30,21 @@ Compose builds the local Dockerfile and stores bookmarks and images in the `dash
 | Stop and keep bookmarks | `docker compose down` |
 
 **Avoid `docker compose down -v` unless you intend to delete the database.**
+
+## Kubernetes
+
+Use a Linux amd64 node, a default storage class and a local Ingress controller that handles the default Ingress class. The controller should listen on loopback port 80. The app has no authentication, so keep the controller private. A hostname alone does not restrict access.
+
+```sh
+kubectl apply -f kubernetes.yaml
+kubectl rollout status deployment/tzlab-dash
+```
+
+Open [tzlab-dash.localhost](http://tzlab-dash.localhost). The Ingress forwards all paths through the `tzlab-dash` ClusterIP Service on port 80 to the dashboard on port 3000. If you change the Ingress host, update `DASH_ORIGIN` in the Deployment to match the browser origin, including the scheme and any nonstandard port.
+
+Without a controller, run `kubectl port-forward svc/tzlab-dash 3001:80` and open [localhost:3001](http://127.0.0.1:3001).
+
+Keep one replica. Updates stop the old pod before the new one opens SQLite on the 1 GiB volume. To remove the app and keep bookmarks, run `kubectl delete ingress,service,deployment tzlab-dash`. Deleting the entire manifest also deletes the storage claim.
 
 ## Run directly with Node.js
 

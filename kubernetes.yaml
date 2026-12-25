@@ -1,0 +1,74 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tzlab-dash
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tzlab-dash
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: tzlab-dash
+  template:
+    metadata:
+      labels:
+        app: tzlab-dash
+    spec:
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: dashboard
+          image: ghcr.io/teamzuzu/tzlab-dash:latest
+          env:
+            - name: DASH_ORIGIN
+              value: http://tzlab-dash.localhost
+          ports:
+            - containerPort: 3000
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: tzlab-dash
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tzlab-dash
+spec:
+  type: ClusterIP
+  selector:
+    app: tzlab-dash
+  ports:
+    - port: 80
+      targetPort: 3000
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tzlab-dash
+spec:
+  rules:
+    - host: tzlab-dash.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: tzlab-dash
+                port:
+                  number: 80

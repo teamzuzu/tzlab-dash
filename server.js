@@ -7,6 +7,7 @@ import {DatabaseSync} from 'node:sqlite'
 import {readFile} from 'node:fs/promises'
 import {sites} from './public/sites.js'
 
+const dashboardOrigin = process.env.DASH_ORIGIN ? new URL(process.env.DASH_ORIGIN) : null
 const db = new DatabaseSync(process.env.DB_FILE || 'dashboard.sqlite')
 db.exec('CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, url TEXT, parent INTEGER REFERENCES items ON DELETE CASCADE, image TEXT)')
 const insert = db.prepare('INSERT INTO items(name,url,parent,image) VALUES (?,?,?,?)')
@@ -37,7 +38,9 @@ export const server = createServer(async (req,res)=>{
   }
   try {
     const path = req.url.split('?')[0]
-    check(/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host),'Invalid host',403)
+    const {host,origin} = req.headers
+    const viaIngress = dashboardOrigin && host === dashboardOrigin.host
+    check(viaIngress || /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host),'Invalid host',403)
     const icon=path.match(/^\/icons\/([a-z0-9-]+)\.svg$/)?.[1]
     if(files.has(icon)){
       res.writeHead(200,{'Content-Type':'image/svg+xml','Cache-Control':'public,max-age=86400'})
@@ -54,7 +57,7 @@ export const server = createServer(async (req,res)=>{
     }
     const id = Number(route[1])
     if(!suggestion && req.method==='GET' && !route[1]) return json(db.prepare('SELECT * FROM items ORDER BY id').all())
-    check(!req.headers.origin || req.headers.origin==='http://'+req.headers.host,'Invalid origin',403)
+    check(!origin || origin === (viaIngress ? dashboardOrigin.origin : 'http://'+host),'Invalid origin',403)
     if(req.method==='DELETE' && id){
       check(db.prepare('DELETE FROM items WHERE id=?').run(id).changes,'Item missing',404)
       return json({deleted:id})

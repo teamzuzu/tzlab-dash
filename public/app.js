@@ -2,7 +2,8 @@ import {sites} from './sites.js'
 const $=selector=>document.querySelector(selector)
 const el=(tag,cls='',text='')=>Object.assign(document.createElement(tag),{className:cls,textContent:text})
 const dialog=$('dialog'), title=$('#title'), url=$('#url'), search=$('#search')
-let items=[],editing,folder,image,version=0
+let items=[],editing,folder,image,imageSource,alternative,version=0
+const sourceNames={'dashboard-icons':'Dashboard Icons','google-favicon':'Google favicon'}
 const providerNames={gemini:'Google Gemini',openai:'OpenAI'}
 let matchingHint='Suggestions may send the hostname, name and thumbnail to the configured AI provider.'
 const byId=id=>items.find(i=>i.id===id)
@@ -24,12 +25,12 @@ function artwork(item,face){
   const site=sites.find(([name,host])=>item.url && new URL(item.url).hostname.replace(/^www\./,'')===host)
   const preset=site && '/icons/'+site[0].toLowerCase()+'.svg'
   const src=(!item.image && preset) || item.matchedImage || item.image
-  if(src?.startsWith('data:')){
+  if(src?.startsWith('data:') && !item.imageSource){
     const img=el('img')
     img.style='width:100%;height:100%;min-height:0;object-fit:contain;grid-area:1/1'
     img.src=src
     face.append(img)
-  }else if(src?.startsWith('/icons/local-')){
+  }else if(item.imageSource || src?.startsWith('/icons/local-')){
     const img=el('img','artwork')
     img.alt=''
     img.src=src
@@ -95,10 +96,22 @@ function render(){
     grid.append(add)
   }
 }
-function showImage(value){
+function showImage(value,source=null,other=null){
   image=value
+  imageSource=source
+  alternative=other
   $('#preview').hidden=$('#clear').hidden=!image
   if(value) $('#preview').src=value
+  $('#alternate').hidden=!other
+  if(other){
+    $('#alternate img').src=other.image
+    $('#alternate').title=sourceNames[other.imageSource]
+  }
+}
+$('#alternate').onclick=()=>{
+  invalidate()
+  showImage(alternative.image,alternative.imageSource,{image,imageSource})
+  $('#hint').textContent='Logo from '+sourceNames[imageSource]
 }
 function setType(value){
   folder=value
@@ -122,7 +135,7 @@ function openForm(item){
   setType(item && !item.url)
   title.value=item?.name||''
   url.value=item?.url||''
-  showImage(item?.matchedImage||item?.image||null)
+  showImage(item?.matchedImage||item?.image||null,item?.imageSource)
   dialog.showModal()
   const first=folder?title:url
   first.focus()
@@ -136,17 +149,27 @@ async function suggest(filename=''){
   const token=version
   $('#suggest').disabled=$('#save').disabled=true
   $('#hint').textContent='Finding a match…'
+  const upload=!imageSource && image?.startsWith('data:')?image:null
   try{
-    const result=await api('suggest','POST',{name:title.value,url:address(),image:image?.startsWith('data:')?image:null})
+    const result=await api('suggest','POST',{name:title.value,url:address(),image:upload})
     if(token!==version)return
     if(!title.value.trim()) title.value=result.name||filename
-    if(!image?.startsWith('data:')) showImage('/icons/'+result.icon+'.svg')
     const provider=providerNames[result.provider]
-    $('#hint').textContent={
-      ai:provider+' suggestion',
-      offline:'Local match',
-      unavailable:provider+' unavailable. Used local matching.'
-    }[result.status]
+    if(result.image && !upload){
+      showImage(result.image,result.imageSource,result.alternative)
+      $('#hint').textContent=provider+' · Logo from '+sourceNames[result.imageSource]
+    }else if(upload){
+      $('#hint').textContent=result.status==='ai'?provider+' suggestion · Kept your upload.':'Kept your upload. Used local matching.'
+    }else if(imageSource){
+      $('#hint').textContent='No new logo found. Kept the existing image.'
+    }else{
+      showImage('/icons/'+result.icon+'.svg')
+      $('#hint').textContent={
+        ai:provider+' found no usable online logo. Showing a local icon.',
+        offline:'Local match',
+        unavailable:provider+' unavailable. Used local matching.'
+      }[result.status]
+    }
   }catch(e){
     if(token===version) $('#hint').textContent=e.message
   }finally{
@@ -193,7 +216,7 @@ $('form').onsubmit=async e=>{
   $('#save').disabled=true
   try{
     await api(editing?'items/'+editing.id:'items',editing?'PUT':'POST',{
-      name:title.value,url:address(),parent:editing?editing.parent:current(),image
+      name:title.value,url:address(),parent:editing?editing.parent:current(),image,imageSource
     })
     dialog.close()
     search.value=''
@@ -215,7 +238,7 @@ api('suggest').then(({provider})=>{
   const hint=$('#hint')
   const previous=matchingHint
   matchingHint=provider==='local'?'Matching runs locally.':
-    'Local icons are checked first. Unmatched links and uploaded thumbnails may send the hostname, name and image to '+providerNames[provider]+'.'
+    providerNames[provider]+' receives the hostname, name and any upload. Logo lookup uses jsDelivr and Google.'
   if(hint.textContent===previous) hint.textContent=matchingHint
 }).catch(()=>{}) // Keep the generic disclosure if the provider lookup fails.
 refresh()

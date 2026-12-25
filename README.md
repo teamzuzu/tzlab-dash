@@ -64,9 +64,11 @@ Use Add to create links or folders. Open a folder to add items inside it. The do
 
 ## Matching
 
-TZLab Dash first checks bookmark names and hostnames against SVG filenames in `public/icons/`. Matching ignores case, spaces and punctuation. For example, `sonar` and `sonarr` select the Sonarr logo, while `sonarqube` selects SonarQube. A filename match skips the AI request unless you submit an uploaded image for identification.
+With an AI key, **Find logo and suggest name** asks Gemini or OpenAI to identify the product, its [Dashboard Icons](https://github.com/homarr-labs/dashboard-icons) filename and its official domain. The server looks for a PNG on jsDelivr and a favicon through Google. It checks the downloaded files, prefers colour and then resolution, and previews the best match. Use **Use alternative** to switch when both sources return usable images.
 
-To add a logo, use a lowercase filename like `my-service.svg` and restart the server. Rebuild the image for container deployments. The optional entries in `public/icons/catalog.json` define aliases, display titles and light artwork that needs a dark tile. Custom uploads take priority.
+New links without artwork also run this lookup on save. To refresh an existing bookmark, open its edit menu and click **Find logo and suggest name**, then **Save**. The selected logo is saved as a WebP thumbnail in SQLite, so opening the dashboard doesn't repeat the lookup. Existing bookmarks are not sent for bulk processing.
+
+Without an AI key, or if the online lookup fails, the app matches bookmark names and hostnames against bundled files. Matching ignores case, spaces and punctuation. For example, `sonar` and `sonarr` select the Sonarr logo, while `sonarqube` selects SonarQube. Add lowercase SVGs like `my-service.svg` to `public/icons/` and restart the server or rebuild the container. The optional entries in `public/icons/catalog.json` define aliases, display titles and light artwork that needs a dark tile.
 
 ### Optional AI suggestions
 
@@ -94,20 +96,47 @@ kubectl create secret generic tzlab-dash-ai --from-env-file="$HOME/.tzlab-dash-a
 kubectl rollout restart deployment/tzlab-dash
 ```
 
-New links without artwork request an icon on save. Uploading a raster image with a blank name requests a name. You can also select **Suggest name and icon**. Existing names and uploaded artwork take precedence.
+AI suggestions send the hostname, typed label and any submitted thumbnail to the selected provider, even for known bookmarks. Credentials, paths, query strings and fragments are stripped from the website field. Provider charges and quotas may apply. A custom upload is preserved. Uploading a raster image with a blank name requests a name, and skips online artwork downloads.
 
-AI suggestions send the hostname, typed label and any submitted thumbnail to the selected provider. The server strips credentials, paths, query strings and fragments from the website field. Provider charges and quotas may apply. If the selected key is missing or the request fails, the server matches locally without contacting another provider. Unrecognized sites get a globe. Uploads without a match can use the filename.
+Logo lookups send the model's product slug to jsDelivr and its suggested public domain to Google's favicon service. The server only contacts those fixed image hosts, rejects redirects and ignores arbitrary URLs. The model can misidentify products, so check the preview. Use `AI_PROVIDER=local` to disable all external lookups.
 
 The bundled SVG collection is supplemented by [Simple Icons](https://simpleicons.org/) and [Lucide](https://lucide.dev/). Brand marks belong to their respective owners.
+
+### Troubleshooting AI suggestions
+
+Open `/api/suggest` in your browser to check which provider the running server selected. This checks configuration only. It does not validate the key or make a paid request.
+
+Follow the server logs with the command for your deployment.
+
+```sh
+kubectl logs -f deployment/tzlab-dash
+# or
+docker compose logs -f dashboard
+```
+
+On startup, `suggestion.config` reports the requested and active providers, model and whether each key is present. To test a request, open **Add**, enter `sonarr.tv` as the website and click **Find logo and suggest name**. This may use your provider quota.
+
+| Log entry | What it means |
+| --- | --- |
+| `suggestion.result` with `status=offline` | No AI call. Check `reason` for a missing key, invalid provider or local-only mode. |
+| `ai.request` | An outbound request is starting. Find the result with the same `requestId`. |
+| `artwork.lookup` | Each image source reports success, dimensions and whether colour was detected, or a failure reason. |
+| `suggestion.result` with `status=ai` | A valid response arrived. Check `brandMatch`, `nameMatch`, `category` and `selectedBy` to see how the app chose the icon. |
+| `suggestion.result` with `status=unavailable` | The app fell back to local matching. Check `reason`, `durationMs` and the provider's `httpStatus` if available. |
+| `suggestion.rejected` | The dashboard rejected the request before matching. Check the HTTP status. |
+
+`render=downloaded` means the preview uses an online image. The `library` field identifies its source. Some official logos are monochrome. If neither source provides a usable image, a successful AI response can still give `render=monochrome` when the app selects a Simple Icons or Lucide mask. `render=original` preserves the bundled SVG's own colours, which may also be monochrome. `preset` uses a built-in tile style and `upload` keeps the uploaded image.
+
+Logs include matched icon identifiers and categories. They omit API keys, bookmark URLs, typed names, image data and raw provider responses.
 
 ## JSON API
 
 - GET /api/items lists the dashboard. An optional `matchedImage` path lets older bookmarks display matching artwork without changing their saved image.
 - POST /api/items creates an item. Example body `{"name":"Python","url":"https://python.org","parent":null,"image":"/icons/python.svg"}`. Null or omitted URL creates a folder. Parent is a folder ID or null. Images can also be PNG, JPEG or WebP data URLs. Request bodies must be under 500,000 characters.
-- PUT /api/items/:id replaces the fields while preserving type and parent. Include the parent and image to retain them.
+- PUT /api/items/:id replaces the fields while preserving type and parent. Include the parent, image and any imageSource to retain them.
 - DELETE /api/items/:id removes the item and any descendants.
 - GET /api/suggest reports the active provider (`gemini`, `openai` or `local`) without exposing credentials.
-- POST /api/suggest accepts optional name, URL (field `url`) and raster data URL (field `image`). Returns name, icon slug, status (`ai`, `offline` or `unavailable`) and the provider if an AI request was attempted. Use `/icons/{slug}.svg` for the image.
+- POST /api/suggest accepts optional name, URL (field `url`) and raster data URL (field `image`). Returns name, icon slug, status (`ai`, `offline` or `unavailable`) and the provider if an AI request was attempted. For an online match, store the returned `image` data URL and `imageSource` (`dashboard-icons` or `google-favicon`) together on the item. The optional `alternative` contains another such pair. Otherwise use `/icons/{slug}.svg` or keep the uploaded image.
 
 Send bodies as application/json. Run `npm test` for offline matching and mocked Gemini and OpenAI tests.
 

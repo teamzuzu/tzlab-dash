@@ -1,9 +1,12 @@
+import sharp from 'sharp'
+import {findArtwork} from './artwork.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {suggest,files,matchingProvider,matchedImage} from './icons.js'
+import {suggest,files,matchingProvider,matchedImage,logMatchingConfig} from './icons.js'
 import {existsSync} from 'node:fs'
 
 test.beforeEach(t=>{
+  t.mock.method(console,'log',()=>{})
   const keys=['AI_PROVIDER','OPENAI_API_KEY','GEMINI_API_KEY','GEMINI_MODEL','OPENAI_MODEL','DB_FILE','DASH_ORIGIN']
   const saved={...process.env}
   for(const key of keys) delete process.env[key]
@@ -61,6 +64,27 @@ test('ingress allows the configured host and same-origin edits',async t=>{
   assert.equal(await createFolder('localhost:3001','http://localhost:3001'),201)
   assert.equal(await createFolder('other.example','http://other.example'),403)
   assert.equal(await createFolder('tzlab-dash.localhost','http://other.example'),403)
+})
+
+test('online logos survive bookmark creation, editing and reload',async t=>{
+  process.env.DB_FILE=':memory:'
+  const {server}=await import('./server.js')
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  t.after(()=>server.close())
+  const endpoint='http://127.0.0.1:'+server.address().port+'/api/items'
+  const bytes=await sharp({create:{width:64,height:64,channels:4,background:'blue'}}).webp().toBuffer()
+  const image='data:image/webp;base64,'+bytes.toString('base64')
+  const item={name:'Test',url:'https://example.org',image,imageSource:'dashboard-icons'}
+  const headers={'Content-Type':'application/json'}
+  const create=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify(item)})
+  assert.equal(create.status,201)
+  const {id}=await create.json()
+  const edit=await fetch(endpoint+'/'+id,{method:'PUT',headers,body:JSON.stringify({...item,name:'Edited'})})
+  assert.equal(edit.status,200)
+  const saved=(await (await fetch(endpoint)).json()).find(row=>row.id===id)
+  assert.equal(saved.name,'Edited')
+  assert.equal(saved.image,image)
+  assert.equal(saved.imageSource,'dashboard-icons')
 })
 
 test('provider selection defaults to Gemini and respects explicit choices',()=>{
@@ -126,7 +150,8 @@ test('Gemini failures use local icons without a second provider request',async t
   assert.equal(mock.mock.callCount(),cases.length)
 })
 
-test('local filenames, aliases and service subdomains take priority without AI requests',async t=>{
+test('explicit local mode matches filenames and aliases without external requests',async t=>{
+  process.env.AI_PROVIDER='local'
   process.env.GEMINI_API_KEY='gemini-test'
   const fetchMock=t.mock.method(globalThis,'fetch',()=>{throw Error('Unexpected request')})
   for(const [name,icon] of [
@@ -152,4 +177,125 @@ test('existing bookmarks get artwork without losing custom images',()=>{
   for(const image of ['/icons/local-sonarqube.svg','data:image/png;base64,AAAA']){
     assert.equal(matchedImage({...item,image}),undefined)
   }
+})
+
+function logEntries(){
+  return console.log.mock.calls.map(call=>JSON.parse(call.arguments[0]))
+}
+
+test('startup and local matches explain why AI was skipped',async()=>{
+  process.env.AI_PROVIDER='gemini'
+  logMatchingConfig()
+  process.env.GEMINI_API_KEY='secret-key'
+  logMatchingConfig()
+  process.env.AI_PROVIDER='local'
+  await suggest({name:'sonar'})
+  const [missing,configured,local]=logEntries()
+  assert.equal(missing.event,'suggestion.config')
+  assert.equal(missing.reason,'missing_key')
+  assert.equal(missing.geminiKeyPresent,false)
+  assert.equal(configured.provider,'gemini')
+  assert.equal(configured.geminiKeyPresent,true)
+  assert.equal(local.event,'suggestion.result')
+  assert.equal(local.reason,'local_only')
+  assert.equal(local.icon,'local-sonarr')
+  assert.equal(local.render,'original')
+  assert.equal(logEntries().length,3)
+  assert.doesNotMatch(JSON.stringify(logEntries()),/secret-key/)
+})
+
+test('AI logs correlate requests with monochrome category results and omit raw input and output',async t=>{
+  process.env.GEMINI_API_KEY='private-key'
+  t.mock.method(globalThis,'fetch',async()=>geminiResponse({brand:'private-brand',name:'private-title',category:'music'}))
+  await suggest({url:'https://private-host.example/private-path',name:'private-bookmark'})
+  const [request,lookup,result]=logEntries()
+  assert.equal(lookup.reason,'no_valid_lookup_terms')
+  assert.equal(lookup.requestId,request.requestId)
+  assert.equal(request.event,'ai.request')
+  assert.equal(request.provider,'gemini')
+  assert.equal(request.model,'gemini-3.1-flash-lite')
+  assert.ok(request.requestId)
+  assert.equal(result.requestId,request.requestId)
+  assert.equal(result.httpStatus,200)
+  assert.equal(result.status,'ai')
+  assert.equal(result.selectedBy,'category')
+  assert.equal(result.category,'music')
+  assert.equal(result.icon,'topic-music')
+  assert.equal(result.render,'monochrome')
+  assert.ok(result.durationMs>=0)
+  assert.doesNotMatch(JSON.stringify(logEntries()),/private-/)
+})
+
+test('provider failures log safe reasons without leaking keys, image data or error details',async t=>{
+  process.env.OPENAI_API_KEY='secret-key'
+  const mock=t.mock.method(globalThis,'fetch',async()=>Response.json({
+    error:{code:'invalid_api_key',message:'secret-key rejected'}
+  },{status:401}))
+  const args={image:'data:image/png;base64,QUJDRA=='}
+  await suggest(args)
+  const [request,result]=logEntries()
+  assert.equal(request.provider,'openai')
+  assert.equal(request.hasImage,true)
+  assert.equal(result.status,'unavailable')
+  assert.equal(result.httpStatus,401)
+  assert.equal(result.reason,'invalid_api_key')
+  mock.mock.mockImplementation(async()=>{throw new DOMException('secret-error','TimeoutError')})
+  await suggest(args)
+  assert.equal(logEntries().at(-1).reason,'timeout')
+  assert.doesNotMatch(JSON.stringify(logEntries()),/secret-|QUJDRA/)
+})
+
+async function logoResponse(size,background){
+  const png=await sharp({create:{width:size,height:size,channels:4,background}}).png().toBuffer()
+  return new Response(png,{headers:{'content-type':'image/png'}})
+}
+
+test('AI looks up real artwork even for a local match and prefers colour',async t=>{
+  process.env.GEMINI_API_KEY='private-key'
+  const mock=t.mock.method(globalThis,'fetch',async url=>{
+    if(url.startsWith('https://generativelanguage.googleapis.com/')){
+      return geminiResponse({brand:'Sonarr',name:'Sonarr',category:'video',logoSlug:'sonarr',domain:'sonarr.tv'})
+    }
+    if(url.startsWith('https://cdn.jsdelivr.net/')) return logoResponse(512,'black')
+    return logoResponse(96,'#0984de')
+  })
+  const result=await suggest({name:'sonar',url:'http://my-private-host.local:8989/path'})
+  assert.equal(mock.mock.callCount(),3)
+  const [,cdn,google]=mock.mock.calls.map(call=>call.arguments)
+  assert.match(cdn[0],/^https:\/\/cdn\.jsdelivr\.net\/gh\/homarr-labs\/dashboard-icons@main\/png\/sonarr\.png$/)
+  assert.equal(new URL(google[0]).searchParams.get('url'),'https://sonarr.tv')
+  for(const args of [cdn,google]){
+    assert.equal(args[1].redirect,'error')
+    assert.doesNotMatch(JSON.stringify(args),/my-private-host|private-key/)
+  }
+  assert.equal(result.status,'ai')
+  assert.equal(result.imageSource,'google-favicon')
+  assert.equal(result.alternative.imageSource,'dashboard-icons')
+  const metadata=await sharp(Buffer.from(result.image.split(',')[1],'base64')).metadata()
+  assert.equal(metadata.format,'webp')
+  assert.equal(metadata.width,96)
+  assert.equal(logEntries().at(-1).render,'downloaded')
+  assert.doesNotMatch(JSON.stringify(logEntries()),/data:image|sonarr\.tv|my-private-host|private-key/)
+})
+
+test('untrusted paths, internal addresses and model URLs never become download targets',async t=>{
+  const mock=t.mock.method(globalThis,'fetch',()=>{throw Error('unexpected')})
+  for(const domain of ['127.0.0.1','169.254.169.254','host.local','service.lan','https://example.com','user.example.com','a.com/path']){
+    const result=await findArtwork({logoSlug:'../unsafe',domain},()=>{})
+    assert.deepEqual(result,[])
+  }
+  assert.equal(mock.mock.callCount(),0)
+})
+
+test('unusable remote images fall back to local artwork without losing the AI response',async t=>{
+  process.env.OPENAI_API_KEY='test'
+  const text=JSON.stringify({brand:'Python',name:'Python docs',category:'code',logoSlug:'python',domain:'python.org'})
+  t.mock.method(globalThis,'fetch',async url=>{
+    if(url.startsWith('https://api.openai.com/')) return Response.json({output:[{type:'message',content:[{text}]}]})
+    if(url.startsWith('https://cdn.jsdelivr.net/')) return new Response('<svg/>',{headers:{'content-type':'image/png'}})
+    return logoResponse(16,'blue')
+  })
+  const result=await suggest({name:'Docs'})
+  assert.deepEqual(result,{name:'Python docs',icon:'local-python',status:'ai',provider:'openai'})
+  assert.deepEqual(logEntries().filter(r=>r.event==='artwork.lookup').map(r=>r.reason).sort(),['invalid_image','too_small'])
 })

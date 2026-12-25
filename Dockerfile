@@ -6,7 +6,7 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
     && npm cache clean --force \
     && install -d -o node -g node /data
 
-COPY server.js icons.js ./
+COPY server.js icons.js artwork.js ./
 COPY public/ ./public/
 
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 DB_FILE=/data/dashboard.sqlite

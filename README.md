@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="docs/images/logo.svg" width="84" height="84" alt="">
+  <img src="public/favicon.svg" width="84" height="84" alt="">
   <br>
   TZLab Dash
 </h1>

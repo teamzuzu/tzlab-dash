@@ -56,7 +56,7 @@ export const server = createServer(async (req,res)=>{
     const route = suggestion ? [] : path.match(/^\/api\/items(?:\/(\d+))?$/)
     if(!route){
       const file = path==='/'?'/index.html':path
-      check(/^\/(?:hills\.svg|index\.html|style\.css|app\.js|sites\.js)$/.test(file),'Not found',404)
+      check(/^\/(?:favicon\.svg|hills\.svg|index\.html|style\.css|app\.js|sites\.js)$/.test(file),'Not found',404)
       const data = await readFile(new URL('./public'+file,import.meta.url))
       res.writeHead(200,{'Content-Type':types[file.split('.').pop()]})
       return res.end(data)

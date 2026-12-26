@@ -7,14 +7,20 @@ const brands = JSON.parse(readFileSync(new URL('simple-icons/data/simple-icons.j
 const normalize = value => value.toLowerCase().replace(/[^a-z0-9]/g,'')
 const index = new Map()
 export const files = new Map()
+const catalog=new Map()
 for(const {title,slug} of brands){
   const file = slug || normalize(title)
   index.set(normalize(title),{name:title,icon:file})
   index.set(file,{name:title,icon:file})
+  catalog.set(file,{slug:file,name:title,collection:'simple'})
   files.set(file,new URL('simple-icons/icons/'+file+'.svg',root))
 }
 const categories = 'globe server database cloud hard-drive house music video gamepad-2 book-open newspaper shopping-cart mail calendar code camera map wallet heart briefcase graduation-cap chart-column message-circle settings shield folder'.split(' ')
-for(const category of categories) files.set('topic-'+category,new URL('lucide-static/icons/'+category+'.svg',root))
+for(const category of categories){
+  const slug='topic-'+category
+  files.set(slug,new URL('lucide-static/icons/'+category+'.svg',root))
+  catalog.set(slug,{slug,name:category.replaceAll('-',' '),collection:'lucide'})
+}
 
 // Use a separate namespace so saved monochrome icon URLs stay valid.
 const directory=new URL('./public/icons/',import.meta.url)
@@ -27,10 +33,12 @@ for(const entry of readdirSync(directory,{withFileTypes:true})){
   files.set(icon,new URL(entry.name,directory))
   const name=titles[slug] || index.get(normalize(slug))?.name || slug.split('-').map(word=>word.charAt(0).toUpperCase()+word.slice(1)).join(' ')
   artwork.set(slug,{name,icon})
+  catalog.set(icon,{slug:icon,name,collection:'dashboard'})
 }
 for(const [alias,target] of Object.entries(aliases)){
   if(!artwork.has(alias) && artwork.has(target)){
     const {name,icon}=artwork.get(target)
+    addKeyword(icon,alias)
     artwork.set(alias,{icon,name:titles[alias] || index.get(normalize(alias))?.name || name})
   }
 }
@@ -54,9 +62,25 @@ function folderIcon(category){
   return 'topic-'+category
 }
 
+function addKeyword(slug,word){
+  const entry=catalog.get(slug)
+  if(entry){
+    entry.keywords ??= []
+    entry.keywords.push(word)
+  }
+}
+for(const [word,category] of folderTopics){
+  const icon=folderIcon(category)
+  addKeyword(icon,word)
+  if(icon!=='topic-'+category) addKeyword('topic-'+category,word)
+}
+const collator=new Intl.Collator('en',{sensitivity:'base',numeric:true})
+export const iconCatalog=[...catalog.values()].sort((a,b)=>
+  collator.compare(a.collection,b.collection) || collator.compare(a.name,b.name))
+
 // Upgrade old placeholders for display without rewriting the database or replacing uploads.
-export function matchedImage({name,url,image}){
-  if(!url || image?.startsWith('data:') || image?.startsWith('/icons/local-')) return
+export function matchedImage({name,url,image,imageSource}){
+  if(imageSource==='library' || !url || image?.startsWith('data:') || image?.startsWith('/icons/local-')) return
   const host=new URL(url).hostname.replace(/^www\./,'')
   const found=filenameMatch(name,host)
   if(!found) return

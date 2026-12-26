@@ -1,7 +1,7 @@
 import {sites} from './sites.js'
 const $=selector=>document.querySelector(selector)
 const el=(tag,cls='',text='')=>Object.assign(document.createElement(tag),{className:cls,textContent:text})
-const dialog=$('dialog'), title=$('#title'), url=$('#url'), search=$('#search')
+const dialog=$('#editor'), title=$('#title'), url=$('#url'), search=$('#search')
 let items=[],editing,folder,image,imageSource,alternative,version=0
 const sourceNames={'dashboard-icons':'Dashboard Icons','google-favicon':'Google favicon'}
 const providerNames={gemini:'Google Gemini',openai:'OpenAI'}
@@ -116,14 +116,14 @@ $('#alternate').onclick=()=>{
   $('#hint').textContent='Logo from '+sourceNames[imageSource]
 }
 function setType(value){
-  if(Boolean(folder)!==Boolean(value) && (imageSource || image?.startsWith('/icons/'))) showImage(null)
+  if(Boolean(folder)!==Boolean(value) && imageSource!=='library' && (imageSource || image?.startsWith('/icons/'))) showImage(null)
   folder=Boolean(value)
   $('#suggest').textContent=folder?'✦ Suggest folder icon':'✦ Find logo and suggest name'
   title.placeholder=folder?'Folder name':'Bookmark name'
   $('#folder').classList.toggle('active',folder)
   $('#link').classList.toggle('active',!folder)
   $('#address').hidden=folder
-  $('h2').textContent=(editing?'Edit ':'Add ')+(folder?'folder':'link')
+  $('#editor h2').textContent=(editing?'Edit ':'Add ')+(folder?'folder':'link')
 }
 function invalidate(){
   version++
@@ -134,10 +134,10 @@ function invalidate(){
 function openForm(item){
   editing=item
   $('form').reset()
-  invalidate()
   $('#tabs').hidden=!!item
   $('#remove').hidden=!item
   setType(item && !item.url)
+  invalidate()
   title.value=item?.name||''
   url.value=item?.url||''
   showImage(item?.matchedImage||item?.image||null,item?.imageSource)
@@ -168,7 +168,7 @@ async function suggest(filename=''){
     }else if(folder){
       showImage('/icons/'+result.icon+'.svg')
       $('#hint').textContent=result.status==='unavailable'?provider+' unavailable. Used a local folder icon.':'Folder icon suggested.'
-    }else if(imageSource){
+    }else if(imageSource && imageSource!=='library'){
       $('#hint').textContent='No new logo found. Kept the existing image.'
     }else{
       showImage('/icons/'+result.icon+'.svg')
@@ -184,6 +184,7 @@ async function suggest(filename=''){
     if(token===version) $('#suggest').disabled=$('#save').disabled=false
   }
 }
+$('#upload').onclick=()=>$('#file').click()
 $('#file').onchange=async e=>{
   const file=e.target.files[0]
   if(!file)return
@@ -218,8 +219,10 @@ $('form').onsubmit=async e=>{
   e.preventDefault()
   if(!folder&&!address())return $('#error').textContent='Enter a website.'
   if(!folder && !editing && !image){
-    await suggest()
-    if(!dialog.open || !image)return
+    const pending=suggest()
+    const token=version
+    await pending
+    if(token!==version || !dialog.open || !image)return
   }
   $('#save').disabled=true
   try{
@@ -251,3 +254,87 @@ api('suggest').then(({provider})=>{
   if(hint.textContent===previous) hint.textContent=folder?folderHint:matchingHint
 }).catch(()=>{}) // Keep the generic disclosure if the provider lookup fails.
 refresh()
+
+const library=$('#library'), iconSearch=$('#icon-search'), collection=$('#collection')
+const iconGrid=$('#icon-grid'), pageSize=30
+const collectionNames={dashboard:'Dashboard',simple:'Simple Icons',lucide:'Lucide'}
+let catalog, page=0
+const searchKey=value=>value.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')
+function iconChoice(entry){
+  const src='/icons/'+entry.slug+'.svg'
+  const button=el('button','icon-choice')
+  button.title=entry.name+' · '+collectionNames[entry.collection]
+  button.setAttribute('aria-pressed',String(image===src))
+  const img=el('img')
+  img.alt=''
+  img.loading='lazy'
+  img.src=src
+  button.append(img,el('span','',entry.name))
+  button.onclick=()=>{
+    invalidate()
+    $('#file').value=''
+    showImage(src,'library')
+    $('#hint').textContent=button.title
+    library.close()
+  }
+  return button
+}
+
+function renderIcons(){
+  if(!catalog)return
+  const query=iconSearch.value.trim().replace(/\.svg$/i,'')
+  const terms=query.split(/\s+/).map(searchKey).filter(Boolean)
+  const matches=catalog.filter(entry=>
+    (!collection.value || entry.collection===collection.value) &&
+    terms.every(term=>entry.words.some(word=>word.includes(term))))
+  if(terms.length){
+    const key=terms.join('')
+    const rank=entry=>entry.words.includes(key)?0:entry.words.some(word=>word.startsWith(key))?1:2
+    matches.sort((a,b)=>rank(a)-rank(b))
+  }
+  const pages=Math.ceil(matches.length/pageSize)
+  const start=page*pageSize
+  const visible=matches.slice(start,start+pageSize)
+  iconGrid.replaceChildren(...visible.map(iconChoice))
+  if(!visible.length) iconGrid.append(el('p','','No matching icons. Try another search or collection.'))
+  iconGrid.scrollTop=0
+  $('#icon-count').textContent=matches.length.toLocaleString()+(matches.length===1?' icon':' icons')
+  $('#page').value=pages?page+1:''
+  $('#page').max=pages
+  $('#page').disabled=pages<2
+  $('#pages').textContent='/ '+pages
+  $('#previous').disabled=page===0
+  $('#next').disabled=page+1>=pages
+}
+function filterIcons(){
+  page=0
+  renderIcons()
+}
+iconSearch.oninput=collection.onchange=filterIcons
+$('#page').onchange=e=>{
+  if(e.target.value && e.target.validity.valid) page=e.target.valueAsNumber-1
+  renderIcons()
+}
+$('#previous').onclick=()=>{page--;renderIcons()}
+$('#next').onclick=()=>{page++;renderIcons()}
+$('#dismiss').onclick=()=>library.close()
+$('#browse').onclick=async()=>{
+  invalidate()
+  iconSearch.value=collection.value=''
+  library.showModal()
+  if(!catalog){
+    iconGrid.replaceChildren(el('p','','Loading icons…'))
+    $('#previous').disabled=$('#next').disabled=true
+    try{
+      catalog=(await api('icons')).map(entry=>{
+        const slug=entry.slug.replace(/^(local-light-|local-|topic-)/,'')
+        const words=[entry.name,slug,...(entry.keywords||[])]
+        return {...entry,words:words.map(searchKey)}
+      })
+    }catch{
+      iconGrid.replaceChildren(el('p','','Could not load icons. Close and reopen to retry.'))
+      return
+    }
+  }
+  filterIcons()
+}

@@ -87,6 +87,51 @@ test('online logos survive bookmark creation, editing and reload',async t=>{
   assert.equal(saved.imageSource,'dashboard-icons')
 })
 
+test('the icon browser lists all registered SVGs and supports aliases',async t=>{
+  process.env.DB_FILE=':memory:'
+  const {server}=await import('./server.js')
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  t.after(()=>server.close())
+  const base='http://127.0.0.1:'+server.address().port
+  const icons=await (await fetch(base+'/api/icons')).json()
+  assert.equal(icons.length,files.size)
+  assert.deepEqual(new Set(icons.map(i=>i.slug)),new Set(files.keys()))
+  for(const icon of icons){
+    assert.match(icon.slug,/^[a-z0-9_-]+$/)
+    assert.ok(icon.name)
+    assert.ok(['dashboard','simple','lucide'].includes(icon.collection))
+  }
+  assert.ok(icons.find(i=>i.slug==='local-video').keywords.includes('media'))
+  assert.ok(icons.find(i=>i.slug==='local-sonarr').keywords.includes('sonar'))
+  const underscored=icons.find(i=>i.slug.includes('_'))
+  const svg=await fetch(base+'/icons/'+underscored.slug+'.svg')
+  assert.equal(svg.status,200)
+  assert.match(svg.headers.get('content-type'),/^image\/svg\+xml/)
+})
+
+test('manual SVG choices override automatic artwork and require a registered icon',async t=>{
+  process.env.DB_FILE=':memory:'
+  const {server}=await import('./server.js')
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  t.after(()=>server.close())
+  const endpoint='http://127.0.0.1:'+server.address().port+'/api/items'
+  const create=item=>fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(item)})
+  const link={name:'sonar',url:'https://sonarr.tv',image:'/icons/topic-music.svg',imageSource:'library'}
+  const folder={name:'Media',image:'/icons/local-video.svg',imageSource:'library'}
+  for(const item of [link,folder]){
+    const response=await create(item)
+    assert.equal(response.status,201)
+    const {id}=await response.json()
+    const saved=(await (await fetch(endpoint)).json()).find(row=>row.id===id)
+    assert.equal(saved.image,item.image)
+    assert.equal(saved.imageSource,'library')
+    assert.equal(saved.matchedImage,undefined)
+  }
+  for(const image of [null,'/icons/not-an-icon.svg','data:image/webp;base64,AAAA']){
+    assert.equal((await create({...link,image})).status,400)
+  }
+})
+
 test('provider selection defaults to Gemini and respects explicit choices',()=>{
   process.env.OPENAI_API_KEY='openai-test'
   assert.equal(matchingProvider(),'openai')

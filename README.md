@@ -64,6 +64,8 @@ Visit http://127.0.0.1:3000. The server defaults to `HOST=127.0.0.1`, `PORT=3000
 
 Use Add to create links or folders. Open a folder to add items inside it. The dots on a tile open editing and deletion. Deleting a folder removes its descendants.
 
+Choose **Browse icons** when adding or editing a link or folder. Browse the built-in SVGs by page, filter by collection (Dashboard, Simple Icons or Lucide), or search by name, filename or keyword. For example, try `media` for video icons or `sonar` for Sonarr. Select an icon to preview it in the editor, then click **Save**. Browsing and saving a manual choice work without AI, and automatic matching won't replace it. **Upload image** lets you use your own artwork instead.
+
 ## Matching
 
 For folders, **Suggest folder icon** chooses a category instead of looking up a product logo. Common titles such as Media and Music use colour icons directly. Other titles can use AI to choose a category. To replace a previously suggested logo, edit the folder, click **Suggest folder icon**, then **Save**. Custom uploads are preserved.
@@ -135,6 +137,7 @@ Logs include matched icon identifiers and categories. They omit API keys, bookma
 
 ## JSON API
 
+- GET /api/icons lists the built-in SVGs with `slug`, `name`, `collection` and optional `keywords`. Fetch an SVG at `/icons/{slug}.svg`. To keep a manual selection, include both `image` and `imageSource` when creating or editing an item, for example `{"name":"Media","image":"/icons/local-video.svg","imageSource":"library"}`.
 - GET /api/items lists the dashboard. An optional `matchedImage` path lets older bookmarks display matching artwork without changing their saved image.
 - POST /api/items creates an item. Example body `{"name":"Python","url":"https://python.org","parent":null,"image":"/icons/python.svg"}`. Null or omitted URL creates a folder. Parent is a folder ID or null. Images can also be PNG, JPEG or WebP data URLs. Request bodies must be under 500,000 characters.
 - PUT /api/items/:id replaces the fields while preserving type and parent. Include the parent, image and any imageSource to retain them.

@@ -1,5 +1,5 @@
 import {imageSources} from './artwork.js'
-import {files,suggest,matchingProvider,matchedImage,logMatchingConfig,logMatching} from './icons.js'
+import {files,iconCatalog,suggest,matchingProvider,matchedImage,logMatchingConfig,logMatching} from './icons.js'
 import {existsSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 if(existsSync('.env')) process.loadEnvFile()
@@ -51,7 +51,8 @@ export const server = createServer(async (req,res)=>{
     const {host,origin} = req.headers
     const viaIngress = dashboardOrigin && host === dashboardOrigin.host
     check(viaIngress || /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host),'Invalid host',403)
-    const icon=path.match(/^\/icons\/([a-z0-9-]+)\.svg$/)?.[1]
+    if(path==='/api/icons' && req.method==='GET') return json(iconCatalog)
+    const icon=path.match(/^\/icons\/([a-z0-9_-]+)\.svg$/)?.[1]
     if(files.has(icon)){
       const svg=await readFile(files.get(icon))
       res.writeHead(200,{
@@ -93,8 +94,9 @@ export const server = createServer(async (req,res)=>{
     const {name="",url=null,parent=null,image=null,imageSource=null,kind="link"}=JSON.parse(body) || {}
     check(typeof name==='string' && (suggestion || name.trim()) && name.length<=100,'Enter a name')
     check(url===null || (typeof url==='string' && url.length<=4096 && /^https?:\/\//i.test(url) && URL.canParse(url)),'Enter a valid HTTP or HTTPS address')
-    check(image===null || (typeof image==='string' && !suggestion && image.startsWith('/icons/') && image.endsWith('.svg') && files.has(image.slice(7,-4))) || (typeof image==='string' && /^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/]+=*$/.test(image)),'Invalid image')
-    check(imageSource===null || (!suggestion && imageSources.includes(imageSource) && image?.startsWith('data:image/webp;base64,')),'Invalid image source')
+    const isIcon=!suggestion && typeof image==='string' && image.startsWith('/icons/') && image.endsWith('.svg') && files.has(image.slice(7,-4))
+    check(image===null || isIcon || (typeof image==='string' && /^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/]+=*$/.test(image)),'Invalid image')
+    check(imageSource===null || (isIcon && imageSource==='library') || (!suggestion && imageSources.includes(imageSource) && image?.startsWith('data:image/webp;base64,')),'Invalid image source')
     if(suggestion){
       check(kind==='link' || (kind==='folder' && !url),'Invalid suggestion kind')
       check(name.trim()||url||image,'Enter a website or name')

@@ -8,14 +8,38 @@
 <label class="search"><svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/></svg><input id="search" type="search" placeholder="Search bookmarks" aria-label="Search bookmarks"></label>
 <button id="add"><b>＋</b> Add</button></header>
 <main><nav></nav><div id="grid"></div><p role="alert" id="message"></p></main>
-<dialog><form>
+<dialog id="editor"><form>
 <div class="row"><h2></h2><button type="button" id="close" aria-label="Close">×</button></div>
 <div id="tabs"><button type="button" id="link">Link</button><button type="button" id="folder">Folder</button></div>
 <label id="address">Website<input id="url" placeholder="example.com" maxlength="4096"></label>
 <label>Name<input id="title" maxlength="100" required placeholder="Bookmark name"></label>
-<label>Custom image<input type="file" id="file" accept="image/*"></label>
+<div class="image-actions">
+  <button type="button" id="browse" aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect width="7" height="7" rx="2"/><rect x="9" width="7" height="7" rx="2"/><rect y="9" width="7" height="7" rx="2"/><circle cx="12.5" cy="12.5" r="3.5"/></svg>Browse icons</button>
+  <button type="button" id="upload">Upload image</button>
+  <input type="file" id="file" accept="image/*" hidden>
+</div>
 <div class="row"><img id="preview" hidden alt="Thumbnail"><button type="button" id="alternate" hidden><img alt="">Use alternative</button><button type="button" id="clear" hidden>Clear image</button></div>
 <button type="button" id="suggest">✦ Find logo and suggest name</button><small id="hint"></small><p id="error" role="alert"></p>
 <div class="row"><button type="button" id="remove">Delete</button><button id="save">Save</button></div>
 </form></dialog>
+<dialog id="library" aria-labelledby="library-title">
+  <div class="row"><h2 id="library-title">Browse icons</h2><button id="dismiss" aria-label="Close icon browser">×</button></div>
+  <div class="filters">
+    <input type="search" id="icon-search" placeholder="Search icons by name or keyword" aria-label="Search icons" autofocus>
+    <select id="collection" aria-label="Icon collection">
+      <option value="">All collections</option>
+      <option value="dashboard">Dashboard</option>
+      <option value="simple">Simple Icons</option>
+      <option value="lucide">Lucide</option>
+    </select>
+  </div>
+  <div id="icon-grid"></div>
+  <div class="row pagination">
+    <span id="icon-count" role="status"></span>
+    <button id="previous" aria-label="Previous page">‹</button>
+    <input id="page" type="number" min="1" aria-label="Page number" disabled>
+    <span id="pages"></span>
+    <button id="next" aria-label="Next page">›</button>
+  </div>
+</dialog>
 <script type="module" src="/app.js"></script></body></html>

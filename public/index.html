@@ -13,6 +13,7 @@
 <div id="tabs"><button type="button" id="link">Link</button><button type="button" id="folder">Folder</button></div>
 <label id="address">Website<input id="url" placeholder="example.com" maxlength="4096"></label>
 <label>Name<input id="title" maxlength="100" required placeholder="Bookmark name"></label>
+<label id="destination">Save in<select id="parent"></select></label>
 <div class="image-actions">
   <button type="button" id="browse" aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect width="7" height="7" rx="2"/><rect x="9" width="7" height="7" rx="2"/><rect y="9" width="7" height="7" rx="2"/><circle cx="12.5" cy="12.5" r="3.5"/></svg>Browse icons</button>
   <button type="button" id="upload">Upload image</button>
@@ -21,6 +22,11 @@
 <div class="row"><img id="preview" hidden alt="Thumbnail"><button type="button" id="alternate" hidden><img alt="">Use alternative</button><button type="button" id="clear" hidden>Clear image</button></div>
 <button type="button" id="suggest">✦ Find logo and suggest name</button><small id="hint"></small><p id="error" role="alert"></p>
 <div class="row"><button type="button" id="remove">Delete</button><button id="save">Save</button></div>
+<details id="chrome">
+  <summary>Save from Chrome</summary>
+  <p>Drag this button to Chrome’s bookmarks bar. Click it on a website to open this form with the page title and address filled in.</p>
+  <a id="bookmarklet">Save to TZLab</a>
+</details>
 </form></dialog>
 <dialog id="library" aria-labelledby="library-title">
   <div class="row"><h2 id="library-title">Browse icons</h2><button id="dismiss" aria-label="Close icon browser">×</button></div>

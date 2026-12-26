@@ -66,6 +66,14 @@ Use Add to create links or folders. Open a folder to add items inside it. The do
 
 Choose **Browse icons** when adding or editing a link or folder. Browse the built-in SVGs by page, filter by collection (Dashboard, Simple Icons or Lucide), or search by name, filename or keyword. For example, try `media` for video icons or `sonar` for Sonarr. Select an icon to preview it in the editor, then click **Save**. Browsing and saving a manual choice work without AI, and automatic matching won't replace it. **Upload image** lets you use your own artwork instead.
 
+### Save a page from Chrome
+
+1. Open the dashboard at the address you normally use. Click **Add**, then expand **Save from Chrome** at the bottom of the link form.
+2. Drag **Save to TZLab** to Chrome's bookmarks bar. To show the bar, press Cmd+Shift+B on macOS or Ctrl+Shift+B on Windows and Linux.
+3. On a website, click **Save to TZLab**. A new dashboard tab opens with the page title and URL filled in. Review the address (including any private query parameters), choose a folder under **Save in** and optionally pick an icon. Click **Save** to add the link.
+
+This shortcut is a bookmarklet. It uses the dashboard address where you installed it, so reinstall it if that address changes. It opens a draft without making a suggestion or writing a bookmark. The usual matching rules apply when you save. Chrome's internal pages and some sites that block scripts or new tabs may prevent the shortcut from opening.
+
 ## Matching
 
 For folders, **Suggest folder icon** chooses a category instead of looking up a product logo. Common titles such as Media and Music use colour icons directly. Other titles can use AI to choose a category. To replace a previously suggested logo, edit the folder, click **Suggest folder icon**, then **Save**. Custom uploads are preserved.

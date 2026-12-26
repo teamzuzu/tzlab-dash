@@ -123,7 +123,16 @@ function setType(value){
   $('#folder').classList.toggle('active',folder)
   $('#link').classList.toggle('active',!folder)
   $('#address').hidden=folder
+  $('#destination').hidden=$('#chrome').hidden=folder || !!editing
   $('#editor h2').textContent=(editing?'Edit ':'Add ')+(folder?'folder':'link')
+}
+function folderPath(item){
+  const names=[item.name]
+  while(item.parent){
+    item=byId(item.parent)
+    names.unshift(item.name)
+  }
+  return names.join(' / ')
 }
 function invalidate(){
   version++
@@ -134,6 +143,12 @@ function invalidate(){
 function openForm(item){
   editing=item
   $('form').reset()
+  $('#chrome').open=false
+  if(!editing){
+    const folders=items.filter(i=>!i.url).map(i=>new Option(folderPath(i),i.id))
+    $('#parent').replaceChildren(new Option('Home',''),...folders)
+    $('#parent').value=current() || ''
+  }
   $('#tabs').hidden=!!item
   $('#remove').hidden=!item
   setType(item && !item.url)
@@ -226,11 +241,13 @@ $('form').onsubmit=async e=>{
   }
   $('#save').disabled=true
   try{
+    const parent=editing?editing.parent:folder?current():Number($('#parent').value)||null
     await api(editing?'items/'+editing.id:'items',editing?'PUT':'POST',{
-      name:title.value,url:address(),parent:editing?editing.parent:current(),image,imageSource
+      name:title.value,url:address(),parent,image,imageSource
     })
     dialog.close()
     search.value=''
+    if(!editing && parent!==current()) location.hash=parent || ''
     await refresh()
   }catch(e){$('#error').textContent=e.message}
   finally{$('#save').disabled=false}
@@ -253,7 +270,31 @@ api('suggest').then(({provider})=>{
     providerNames[provider]+' receives the hostname, name and any upload. Logo lookup uses jsDelivr and Google.'
   if(hint.textContent===previous) hint.textContent=folder?folderHint:matchingHint
 }).catch(()=>{}) // Keep the generic disclosure if the provider lookup fails.
-refresh()
+
+// Open a draft on the dashboard's own origin. The fragment stays out of HTTP requests.
+const target=JSON.stringify(location.origin+'/#add?')
+$('#bookmarklet').href=`javascript:void(window.open(${target}+new URLSearchParams({url:location.href,title:document.title}),"_blank","noopener,noreferrer"))`
+$('#bookmarklet').onclick=e=>e.preventDefault()
+const draft=location.hash.startsWith('#add?')?new URLSearchParams(location.hash.slice(5)):null
+if(draft) history.replaceState(null,'',location.pathname)
+refresh().then(()=>{
+  if(!draft || !items)return
+  const link=draft.get('url') || ''
+  if(link.length>url.maxLength || !/^https?:\/\//i.test(link) || !URL.canParse(link)){
+    $('#message').textContent='Choose a web page with a valid HTTP or HTTPS address of up to 4,096 characters.'
+    return
+  }
+  const page=new URL(link)
+  if(page.username || page.password){
+    $('#message').textContent='Remove credentials from the page address before bookmarking.'
+    return
+  }
+  openForm()
+  url.value=link
+  title.value=(draft.get('title')?.trim() || page.hostname).slice(0,title.maxLength).replace(/[\uD800-\uDBFF]$/,'')
+  title.focus()
+  title.select()
+})
 
 const library=$('#library'), iconSearch=$('#icon-search'), collection=$('#collection')
 const iconGrid=$('#icon-grid'), pageSize=30

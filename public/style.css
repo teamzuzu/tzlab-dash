@@ -43,6 +43,11 @@ h2{margin:0;font-size:21px}
 #close{font-size:23px;padding:3px 10px}
 form label{display:block;font-size:14px;font-weight:600;margin:15px 0 6px}
 form input{margin-top:6px;font-weight:400}
+#parent{display:block;width:100%;margin-top:6px;padding:10px;border:1px solid #cad6e2;border-radius:10px;background:white;font:400 15px system-ui;color:inherit}
+#chrome{margin-top:16px;border-top:1px solid #e0e8ef;padding-top:14px;font-size:14px}
+#chrome summary{color:#1258ad;cursor:pointer;font-weight:600}
+#chrome p{line-height:1.45;margin:10px 0}
+#bookmarklet{display:inline-block;background:#e8f2ff;color:#1258ad;padding:9px 14px;border-radius:10px;font-weight:600;cursor:grab}
 #tabs{display:flex;background:#edf3fa;padding:4px;border-radius:14px;margin-top:16px}
 #tabs button{flex:1}
 .active{background:white;box-shadow:0 1px 3px #18305026}

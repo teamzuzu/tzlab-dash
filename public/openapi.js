@@ -1,0 +1,110 @@
+// Shared by the built-in API explorer and external OpenAPI clients.
+const json='application/json'
+const string={type:'string'}
+const id={type:'integer',minimum:1}
+const parent={...id,nullable:true,description:'Folder ID, or null for Home.'}
+const position={...id,description:'Position on the page, starting at 1.'}
+const name={...string,maxLength:100,description:'Display name, up to 100 characters.'}
+const url={...string,nullable:true,maxLength:4096,description:'HTTP or HTTPS URL. Use null for a folder.'}
+const image={...string,nullable:true,description:'Built-in /icons/{slug}.svg path or PNG, JPEG or WebP data URL.'}
+const imageSource={...string,nullable:true,enum:['library','dashboard-icons','google-favicon',null],
+  description:'Use library for a manual SVG, an online source for a matched WebP or null for an upload.'}
+const backgroundColor={...string,nullable:true,pattern:'^#[0-9a-fA-F]{6}$',description:'Link tile colour in #RRGGBB format. Use null for automatic colour.'}
+const fields={name,url,parent,image,imageSource,backgroundColor}
+const object=(properties,required=Object.keys(properties))=>({type:'object',properties,required})
+const array=items=>({type:'array',items})
+const body=(schema,example,type=json)=>({required:true,content:{[type]:{schema,example}}})
+const response=(description,schema,example,type=json)=>({description,content:{[type]:{schema,example}}})
+const error=response('Request failed. The error field explains why.',object({error:string}),{error:'Invalid request'})
+const binary={type:'string',format:'binary'}
+const backup=body(binary,undefined,'application/octet-stream')
+const item=object({id,...fields})
+const sample={name:'Python',url:'https://python.org',parent:null,image:'/icons/local-python.svg',imageSource:'library',backgroundColor:null}
+const saved={id:23,...sample}
+const appearance=object({
+  title:{...string,minLength:1,maxLength:80,description:'Shared dashboard title, up to 80 characters.'},
+  theme:{...string,enum:['light','dark'],description:'Colour theme for the entire dashboard.'}
+})
+const settings={title:'TZLab Dash',theme:'light'}
+const totals={links:{type:'integer'},folders:{type:'integer'}}
+const counts={links:20,folders:2}
+const params=[{name:'id',in:'path',required:true,description:'Item ID from GET /api/items.',schema:id}]
+const docs={
+  openapi:'3.0.3',
+  info:{title:'TZLab Dash API',version:'1.0.0',description:'Shared bookmark dashboard. Keep this unauthenticated service on a private network.'},
+  paths:{}
+}
+function add(tag,method,path,summary,description,result,{requestBody,parameters,confirm,status=200,errors=[]}={}){
+  const responses={[status]:result,default:error}
+  for(const code of errors) responses[code]={...error,description:{
+    400:'Invalid request or data.',403:'Host or origin rejected.',404:'Item or icon not found.',
+    409:'Dashboard state changed. Refresh or preview again.',413:'Request body too large.',415:'Incorrect Content-Type.'
+  }[code]}
+  docs.paths[path]??={}
+  docs.paths[path][method]={tags:[tag],summary,description,parameters,requestBody,responses,'x-confirm':confirm}
+}
+const writeErrors=[400,403,413,415]
+const bookmarks='Bookmarks & folders'
+add(bookmarks,'get','/api/items','List bookmarks and folders',
+  'Returns all items. Filter the result by parent to see a page in its saved order. A matchedImage is a suggested display override, separate from the stored image.',
+  response('Items in display order.',array(object({id,...fields,matchedImage:string},Object.keys(item.properties))),[saved]))
+add(bookmarks,'post','/api/items','Create a bookmark or folder',
+  'Omit url to create a folder. New tiles appear at the end of the page. Keep the JSON body under 500,000 characters.',
+  response('Created item.',item,saved),{
+    status:201,requestBody:body(object(fields,['name']),sample),errors:writeErrors,
+    confirm:'Create this item on the shared dashboard?'})
+add(bookmarks,'put','/api/items/{id}','Edit or move a tile',
+  'Include the existing name, URL, image and imageSource to keep them. Omit parent and backgroundColor to retain those values. Links can move between folders. The item type cannot change. Keep the JSON body under 500,000 characters.',
+  response('Updated item.',item,saved),{
+    parameters:params,requestBody:body(object({...fields,position},['name']),sample),errors:[...writeErrors,404],
+    confirm:'Replace the saved fields for this tile? Omitted images will be cleared.'})
+const move={parent:null,position:1}
+add(bookmarks,'patch','/api/items/{id}','Reorder a tile',
+  'Send the current parent and the desired position. The other tiles shift to make room.',
+  response('Updated position.',object({id,parent,position}),{id:23,...move}),{
+    parameters:params,requestBody:body(object({parent,position}),move),errors:[...writeErrors,404,409],
+    confirm:'Change the tile order on this page?'})
+add(bookmarks,'delete','/api/items/{id}','Delete a bookmark or folder',
+  'Deleting a folder also deletes all nested folders and bookmarks.',
+  response('Deleted item ID.',object({deleted:id}),{deleted:23}),{
+    parameters:params,errors:[403,404],confirm:'Permanently delete this item and everything inside it?'})
+
+const icons='Icons & suggestions'
+add(icons,'get','/api/icons','List built-in icons',
+  'Search the returned names, slugs and optional keywords locally. Use the slug to request an SVG.',
+  response('Bundled icon catalogue.',array(object({slug:string,name:string,collection:string,keywords:array(string)},['slug','name','collection'])),
+    [{slug:'local-video',name:'Video',collection:'dashboard',keywords:['media','movies','tv','videos']}]))
+add(icons,'get','/icons/{slug}.svg','Get an SVG icon',
+  'Use a slug without the extension. Save this path as the image with imageSource set to library.',
+  response('SVG image.',string,undefined,'image/svg+xml'),{
+    parameters:[{in:'path',name:'slug',required:true,description:'Icon slug from GET /api/icons.',schema:{...string,pattern:'^[a-z0-9_-]+$'},example:'local-video'}],errors:[404]})
+add(icons,'get','/api/suggest','Check the matching provider',
+  'Checks configuration without contacting a provider or revealing credentials.',
+  response('Active provider.',object({provider:{...string,enum:['local','openai','gemini']}}),{provider:'local'}))
+add(icons,'post','/api/suggest','Suggest a name and artwork',
+  'Provide a name, URL or raster image. Folders use a category icon and no URL. For an online match, keep the returned image and imageSource together. Otherwise use /icons/{icon}.svg. This does not save a bookmark.',
+  response('Suggested artwork.',object({name,icon:string,status:{...string,enum:['offline','ai','unavailable']},provider:string,
+    image,imageSource,alternative:object({image,imageSource})},['name','icon','status']),{name:'Python',icon:'local-python',status:'offline'}),{
+    requestBody:body({type:'object',properties:{kind:{...string,enum:['link','folder'],default:'link',description:'Link or folder. Defaults to link.'},name,url,
+      image:{...string,nullable:true,description:'Optional PNG, JPEG or WebP data URL.'}}},{kind:'link',name:'Python',url:'https://python.org'}),
+    errors:writeErrors,confirm:'Matching may send the hostname, name and image to a configured AI provider and use paid quota. Continue?'})
+
+add('Settings','get','/api/settings','Read appearance settings','Returns the shared title and theme.',
+  response('Current settings.',appearance,settings))
+add('Settings','put','/api/settings','Update appearance settings','Both fields are required. Reload the dashboard to see the changes.',
+  response('Saved settings.',appearance,settings),{requestBody:body(appearance,settings),errors:writeErrors,
+    confirm:'Change the title and theme for everyone using this dashboard?'})
+
+add('Database','get','/api/database/export','Download a backup',
+  'Downloads a SQLite snapshot containing all links, folders, images and appearance settings. Keep the file private.',
+  response('SQLite file.',binary,undefined,'application/vnd.sqlite3'))
+add('Database','post','/api/database/preview','Review a backup',
+  'Upload a TZLab Dash SQLite file up to 128 MiB. Review the counts and copy the token for import. Older backups may have null appearance settings. No data is changed.',
+  response('Backup details and confirmation token.',object({...totals,appearance:{...appearance,nullable:true},current:object(totals),token:string}),
+    {...counts,appearance:settings,current:counts,token:'<confirmation token>'}),{requestBody:backup,errors:writeErrors})
+add('Database','post','/api/database/import','Restore a backup',
+  'Use the same file and token as the preview. A change to the file or dashboard, or a server restart, requires a fresh preview. Download a backup first to keep your current data.',
+  response('Restored counts and settings.',object({...totals,appearance}),{...counts,appearance:settings}),{
+    requestBody:backup,parameters:[{name:'X-Backup-Token',in:'header',required:true,schema:string,description:'Token from POST /api/database/preview.'}],
+    errors:[...writeErrors,409],confirm:'Replace the entire shared dashboard with this backup? This cannot be undone.'})
+export default docs

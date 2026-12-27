@@ -18,6 +18,44 @@ test.beforeEach(t=>{
   })
 })
 
+test('the built-in API explorer serves a complete OpenAPI description and local assets',async t=>{
+  process.env.DB_FILE=':memory:'
+  // Isolate the server configuration from the ingress tests.
+  const {server}=await import('./server.js?docs')
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  t.after(()=>server.close())
+  const base='http://127.0.0.1:'+server.address().port
+  assert.match(await (await fetch(base)).text(),/href="\/api\/docs"/)
+  const page=await (await fetch(base+'/api/docs')).text()
+  assert.match(page,/API explorer/)
+  assert.doesNotMatch(page,/\{\{title\}\}/)
+  for(const path of ['/docs.css','/docs.js']){
+    assert.ok(page.includes(path))
+    assert.equal((await fetch(base+path)).status,200)
+  }
+  const spec=await (await fetch(base+'/openapi.json')).json()
+  assert.equal(spec.openapi,'3.0.3')
+  const expected={
+    '/api/items':['get','post'],
+    '/api/items/{id}':['put','patch','delete'],
+    '/api/icons':['get'],
+    '/icons/{slug}.svg':['get'],
+    '/api/suggest':['get','post'],
+    '/api/settings':['get','put'],
+    '/api/database/export':['get'],
+    '/api/database/preview':['post'],
+    '/api/database/import':['post']
+  }
+  for(const [path,methods] of Object.entries(expected)){
+    assert.deepEqual(Object.keys(spec.paths[path]),methods)
+    for(const method of methods){
+      const op=spec.paths[path][method]
+      assert.ok(op.summary && op.description && (op.responses[200] || op.responses[201]))
+      if(method!=='get' && path!=='/api/database/preview') assert.ok(op['x-confirm'])
+    }
+  }
+})
+
 test('all icons resolve and local matching works without credentials',async()=>{
   for(const file of files.values()) assert.ok(existsSync(file))
   assert.deepEqual(await suggest({url:'https://python.org',name:''}),{name:'Python',icon:'local-python',status:'offline'})

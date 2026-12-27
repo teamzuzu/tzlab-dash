@@ -1,0 +1,75 @@
+:root{--bg:#f3f7fb;--card:white;--ink:#152d49;--muted:#52677e;--edge:#d4e0eb;--accent:#195a9e;--button:#153759;--error:#ab2835}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0c192b;--card:#16263a;--ink:#edf5ff;--muted:#b0c2d8;--edge:#344e6b;--accent:#99ceff;--button:#37669a;--error:#ffaaa5}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+header{background:var(--card);border-bottom:1px solid var(--edge)}
+nav,main{width:min(960px,92%);margin:auto}
+nav,.brand,.toolbar,.actions,summary,h2{display:flex;align-items:center;gap:12px}
+nav{justify-content:space-between;height:70px}
+a{color:var(--accent);font-weight:600}
+nav a{text-decoration:none}
+a:hover{text-decoration:underline}
+.brand{color:var(--ink);font-size:19px;font-weight:750;letter-spacing:-.5px;min-width:0}
+.brand span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.spec{white-space:nowrap;font-size:14px}
+main{padding:30px 0 72px}
+h1{font-size:32px;letter-spacing:-1px;margin:0}
+h2{font-size:19px;margin:28px 0 10px;letter-spacing:-.3px}
+h2 span{font-size:13px;padding:2px 9px;border:1px solid var(--edge);border-radius:24px;color:var(--muted)}
+h3{font-size:15px;margin:20px 0 8px}
+p,dd,small,summary span{color:var(--muted)}
+p{margin:4px 0 12px}
+code,pre,textarea{font:14px/1.55 ui-monospace,monospace}
+code{font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+pre{max-height:330px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:14px;background:var(--bg);border-radius:10px;color:var(--ink);margin:8px 0 16px}
+.toolbar{margin-top:22px}
+input,textarea,button{font:inherit;background:var(--card);color:inherit;border:1px solid var(--edge);border-radius:10px;padding:10px 13px}
+input,textarea{width:100%;min-width:0}
+textarea{display:block;resize:vertical;font:14px/1.5 ui-monospace,monospace}
+button{cursor:pointer;font-weight:600;white-space:nowrap}
+button:hover,summary:hover{background:color-mix(in srgb,var(--accent) 6%,var(--card))}
+button[type=submit]{color:white;background:var(--button);border-color:transparent}
+button[type=submit]:hover{filter:brightness(1.15)}
+button:disabled{opacity:.6;cursor:wait}
+:focus-visible{outline:3px solid #478cdc;outline-offset:2px}
+details{margin:8px 0;border:1px solid var(--edge);border-left:4px solid var(--method);border-radius:11px;background:var(--card)}
+.get{--method:#2166ad}
+.post{--method:#117555}
+.put{--method:#99560a}
+.patch{--method:#7351b7}
+.delete{--method:#b03343}
+summary{cursor:pointer;list-style:none;padding:14px 18px;border-radius:8px;gap:18px}
+summary::-webkit-details-marker{display:none}
+summary strong{font-size:12px;letter-spacing:.3px;background:var(--method);color:white;width:70px;text-align:center;padding:5px;border-radius:6px;flex-shrink:0}
+summary span{margin-left:auto;font-size:14px}
+summary::after{content:"";flex-shrink:0;width:7px;height:7px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 4px 4px}
+details[open] summary::after{transform:rotate(225deg);margin-bottom:-4px}
+.content{padding:16px 22px;border-top:1px solid var(--edge)}
+label{display:block;margin:16px 0;font-weight:650}
+small{display:block;font-weight:400;font-size:13px;margin:2px 0 6px}
+label input{font-weight:400}
+dl{display:grid;grid-template-columns:auto 1fr;gap:6px 15px;font-size:14px}
+dt{font:600 13px/1.65 ui-monospace,monospace}
+dd{margin:0}
+.actions{margin:16px 0}
+.result:not(:empty){border-block:1px solid var(--edge);padding:12px 0;overflow-wrap:anywhere}
+.result h3{margin:0 0 6px}
+.error{color:var(--error)}
+.responses p{font-size:14px;margin:6px 0}
+.responses code{margin-right:8px}
+@media(max-width:660px){
+  main{padding-top:18px}
+  h1{font-size:26px}
+  summary{display:grid;grid-template-columns:auto 1fr auto;gap:6px 10px;padding:12px}
+  summary strong{width:60px;font-size:11px}
+  summary code{font-size:13px}
+  summary span{grid-row:2;grid-column:1/3;margin:0}
+  summary::after{grid-area:1/3/3/4}
+  .content{padding:12px}
+  .toolbar{gap:6px}
+  input,button{padding:10px 8px;font-size:14px}
+  dl{display:block}
+  dt{margin-top:10px}
+  .brand{gap:6px;font-size:16px}
+  .spec{font-size:13px}
+}

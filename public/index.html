@@ -14,7 +14,13 @@
 </div></header>
 <main><nav></nav><div id="grid"></div><p role="alert" id="message"></p></main>
 <dialog id="settings-panel" aria-labelledby="settings-title">
-  <div class="row"><h2 id="settings-title">Settings</h2><button id="settings-close" aria-label="Close settings">×</button></div>
+  <div class="row">
+    <h2 id="settings-title">Settings</h2>
+    <a id="api-docs" href="/api/docs" target="_blank" rel="noopener">API docs
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M9 2h5v5m0-5L7 9M6 3H2v11h11v-4"/></svg>
+    </a>
+    <button id="settings-close" aria-label="Close settings">×</button>
+  </div>
   <div class="settings-switch" role="group" aria-label="Settings section">
     <button id="show-appearance" aria-pressed="true" aria-controls="appearance">Appearance</button>
     <button id="show-database" aria-pressed="false" aria-controls="database">Database</button>
@@ -76,13 +82,23 @@
 <div id="tabs"><button type="button" id="link">Link</button><button type="button" id="folder">Folder</button></div>
 <label id="address">Website<input id="url" placeholder="example.com" maxlength="4096"></label>
 <label>Name<input id="title" maxlength="100" required placeholder="Bookmark name"></label>
-<label id="destination">Save in<select id="parent"></select></label>
+<div class="placement">
+  <label id="destination">Save in<select id="parent"></select></label>
+  <label id="placement" hidden>Position<select id="position"></select></label>
+</div>
 <div class="image-actions">
   <button type="button" id="browse" aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect width="7" height="7" rx="2"/><rect x="9" width="7" height="7" rx="2"/><rect y="9" width="7" height="7" rx="2"/><circle cx="12.5" cy="12.5" r="3.5"/></svg>Browse icons</button>
   <button type="button" id="upload">Upload image</button>
   <input type="file" id="file" accept="image/*" hidden>
 </div>
-<div class="row"><img id="preview" hidden alt="Thumbnail"><button type="button" id="alternate" hidden><img alt="">Use alternative</button><button type="button" id="clear" hidden>Clear image</button></div>
+<div id="tile-colours" role="group" aria-labelledby="colour-label">
+  <div class="row"><span id="colour-label">Tile background</span><output id="colour-value"></output></div>
+  <div id="swatches">
+    <button type="button" id="auto-colour">Auto</button>
+    <label id="custom-colour" title="Custom colour"><input type="color" id="tile-colour" aria-label="Custom tile background colour" value="#37669a"></label>
+  </div>
+</div>
+<div class="row"><div id="tile-preview" hidden></div><button type="button" id="alternate" hidden><img alt="">Use alternative</button><button type="button" id="clear" hidden>Clear image</button></div>
 <button type="button" id="suggest">✦ Find logo and suggest name</button><small id="hint"></small><p id="error" role="alert"></p>
 <div class="row"><button type="button" id="remove">Delete</button><button id="save">Save</button></div>
 <details id="chrome">

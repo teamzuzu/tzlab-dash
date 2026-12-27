@@ -11,28 +11,30 @@ import {createServer} from 'node:http'
 import {DatabaseSync} from 'node:sqlite'
 import {readFile,mkdtemp,open,rm,stat} from 'node:fs/promises'
 import {sites} from './public/sites.js'
+import openapi from './public/openapi.js'
 
 const shutdown = new AbortController()
 const dashboardOrigin = process.env.DASH_ORIGIN ? new URL(process.env.DASH_ORIGIN) : null
 const db = new DatabaseSync(process.env.DB_FILE || 'dashboard.sqlite')
 db.exec('CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, url TEXT, parent INTEGER REFERENCES items ON DELETE CASCADE, image TEXT)')
-if(!db.prepare('PRAGMA table_info(items)').all().some(column=>column.name==='imageSource')){
-  db.exec('ALTER TABLE items ADD COLUMN imageSource TEXT')
-}
+const columns=db.prepare('PRAGMA table_info(items)').all().map(column=>column.name)
+if(!columns.includes('imageSource')) db.exec('ALTER TABLE items ADD COLUMN imageSource TEXT')
+if(!columns.includes('position')) db.exec('ALTER TABLE items ADD COLUMN position INTEGER')
+if(!columns.includes('backgroundColor')) db.exec('ALTER TABLE items ADD COLUMN backgroundColor TEXT')
 db.exec('CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1), title TEXT NOT NULL, theme TEXT NOT NULL)')
 db.exec("INSERT OR IGNORE INTO settings VALUES (1,'TZLab Dash','light')")
 const readSettings=db.prepare('SELECT title,theme FROM settings WHERE id=1')
 const saveSettings=db.prepare('UPDATE settings SET title=?,theme=? WHERE id=1')
-const insert = db.prepare('INSERT INTO items(name,url,parent,image,imageSource) VALUES (?,?,?,?,?)')
+const insert = db.prepare('INSERT INTO items(name,url,parent,image,imageSource,backgroundColor) VALUES (?,?,?,?,?,?)')
 if (!db.prepare('PRAGMA user_version').get().user_version) {
   db.exec('BEGIN')
   function seed(index,parent=null) {
     const [name,host] = sites[index]
-    insert.run(name,'https://'+host,parent,null,null)
+    insert.run(name,'https://'+host,parent,null,null,null)
   }
   for(let i=0;i<10;i++) seed(i)
   for(const [name,indices] of [['Design',[13,10,9,6]],['Work',[5,2,12,6]]]){
-    const folder = insert.run(name,null,null,null,null).lastInsertRowid
+    const folder = insert.run(name,null,null,null,null,null).lastInsertRowid
     indices.forEach(i=>seed(i,folder))
   }
   seed(11)
@@ -40,7 +42,30 @@ if (!db.prepare('PRAGMA user_version').get().user_version) {
   db.exec('PRAGMA user_version=1; COMMIT')
 }
 const types = {html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'}
-const find = db.prepare('SELECT * FROM items WHERE id=?')
+const itemFields='id,name,url,parent,image,imageSource,backgroundColor'
+const find=db.prepare('SELECT '+itemFields+' FROM items WHERE id=?')
+// Untouched tiles retain their creation order. New IDs sort after all saved positions.
+const tileOrder='ORDER BY coalesce(position,id),id'
+const listItems=db.prepare('SELECT '+itemFields+' FROM items '+tileOrder)
+const siblings=db.prepare('SELECT id FROM items WHERE parent IS ? AND id!=? '+tileOrder)
+const setPosition=db.prepare('UPDATE items SET position=? WHERE id=?')
+function placeItem(id,parent,position){
+  const ids=siblings.all(parent,id).map(row=>row.id)
+  if(position===undefined) position=ids.length+1
+  check(Number.isSafeInteger(position) && position>=1 && position<=ids.length+1,'Invalid tile position')
+  ids.splice(position-1,0,id)
+  ids.forEach((itemId,index)=>setPosition.run(index+1,itemId))
+}
+function transaction(write){
+  db.exec('BEGIN IMMEDIATE')
+  try{
+    write()
+    db.exec('COMMIT')
+  }catch(error){
+    db.exec('ROLLBACK')
+    throw error
+  }
+}
 function check(ok,message='Invalid item',status=400){
   if(!ok) throw Object.assign(new Error(message),{status})
 }
@@ -59,9 +84,10 @@ async function readJSON(req,limit=500000){
   }
   return JSON.parse(body) || {}
 }
-function validateFields({name,url,image,imageSource},suggestion=false){
+function validateFields({name,url,image,imageSource,backgroundColor},suggestion=false){
   check(typeof name==='string' && (suggestion || name.trim()) && name.length<=100,'Enter a name')
   check(url===null || (typeof url==='string' && url.length<=4096 && /^https?:\/\//i.test(url) && URL.canParse(url)),'Enter a valid HTTP or HTTPS address')
+  check(backgroundColor===null || (url && typeof backgroundColor==='string' && /^#[0-9a-f]{6}$/i.test(backgroundColor)),'Invalid link background colour')
   const isIcon=!suggestion && typeof image==='string' && image.startsWith('/icons/') && image.endsWith('.svg') && files.has(image.slice(7,-4))
   check(image===null || isIcon || (typeof image==='string' && /^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/]+=*$/.test(image)),'Invalid image')
   check(imageSource===null || (isIcon && imageSource==='library') || (!suggestion && imageSources.includes(imageSource) && image?.startsWith('data:image/webp;base64,')),'Invalid image source')
@@ -79,12 +105,14 @@ function inspectBackup(path){
     source=new DatabaseSync(path,{readOnly:true})
     source.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON')
     const tables=source.prepare("SELECT type,name,sql FROM sqlite_schema WHERE name!='sqlite_sequence'").all()
-    const legacy=schema.replace(', imageSource TEXT','')
+    const uncoloured=schema.replace(', backgroundColor TEXT','')
+    const unordered=uncoloured.replace(', position INTEGER','')
+    const legacy=unordered.replace(', imageSource TEXT','')
     const items=tables.find(t=>t.name==='items' && t.type==='table')
     const settings=tables.find(t=>t.name==='settings' && t.type==='table')
     check(source.prepare('PRAGMA user_version').get().user_version===1 &&
       tables.length===(settings?2:1) && (!settings || settings.sql===settingsSchema) &&
-      [schema,legacy].includes(items?.sql),'Choose a TZLab Dash SQLite backup.')
+      [schema,uncoloured,unordered,legacy].includes(items?.sql),'Choose a TZLab Dash SQLite backup.')
     check(source.prepare('PRAGMA quick_check(1)').get().quick_check==='ok','The backup is damaged.')
     let appearance=null
     if(settings){
@@ -97,6 +125,9 @@ function inspectBackup(path){
     const folders=new Set()
     for(const row of rows){
       if(items.sql===legacy) row.imageSource=null
+      if(items.sql===legacy || items.sql===unordered) row.position=null
+      if(items.sql!==schema) row.backgroundColor=null
+      check(row.position===null || (Number.isSafeInteger(row.position) && row.position>0),'Invalid tile position.')
       check(Number.isSafeInteger(row.id) && row.id>0 && row.id<Number.MAX_SAFE_INTEGER,'Invalid item ID.')
       check(row.parent===null || folders.has(row.parent),'Invalid folder structure.')
       check(row.image===null || row.image.length<500000,'Image too large.')
@@ -111,19 +142,14 @@ function inspectBackup(path){
 }
 
 function restoreDatabase(rows,appearance){
-  const restore=db.prepare('INSERT INTO items(id,name,url,parent,image,imageSource) VALUES (?,?,?,?,?,?)')
-  db.exec('BEGIN IMMEDIATE')
-  try{
+  const restore=db.prepare('INSERT INTO items(id,name,url,parent,image,imageSource,position,backgroundColor) VALUES (?,?,?,?,?,?,?,?)')
+  transaction(()=>{
     db.exec('DELETE FROM items')
-    for(const {id,name,url,parent,image,imageSource} of rows){
-      restore.run(id,name,url,parent,image,imageSource)
+    for(const {id,name,url,parent,image,imageSource,position,backgroundColor} of rows){
+      restore.run(id,name,url,parent,image,imageSource,position,backgroundColor)
     }
     if(appearance) saveSettings.run(appearance.title,appearance.theme)
-    db.exec('COMMIT')
-  }catch(error){
-    db.exec('ROLLBACK')
-    throw error
-  }
+  })
 }
 
 async function databaseRequest(action,req,res,json){
@@ -195,6 +221,7 @@ export const server = createServer(async (req,res)=>{
       check(!origin || origin === (viaIngress ? dashboardOrigin.origin : 'http://'+host),'Invalid origin',403)
     }
     if(database) return await databaseRequest(database[1],req,res,json)
+    if(path==='/openapi.json' && req.method==='GET') return json(openapi)
     if(path==='/api/settings'){
       if(req.method==='GET') return json(readSettings.get())
       check(req.method==='PUT','Method not allowed',405)
@@ -217,10 +244,10 @@ export const server = createServer(async (req,res)=>{
     if(suggestion && req.method==='GET') return json({provider:matchingProvider()})
     const route = suggestion ? [] : path.match(/^\/api\/items(?:\/(\d+))?$/)
     if(!route){
-      const file = path==='/'?'/index.html':path
-      check(/^\/(?:favicon\.svg|hills\.svg|index\.html|style\.css|app\.js|sites\.js)$/.test(file),'Not found',404)
+      const file = path==='/'?'/index.html':path==='/api/docs'?'/docs.html':path
+      check(/^\/(?:favicon\.svg|hills\.svg|index\.html|style\.css|app\.js|sites\.js|docs\.(?:html|css|js))$/.test(file),'Not found',404)
       const data = await readFile(new URL('./public'+file,import.meta.url))
-      if(file==='/index.html'){
+      if(file.endsWith('.html')){
         const {title,theme}=validateSettings(readSettings.get())
         const escaped=title.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
         res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'})
@@ -231,7 +258,7 @@ export const server = createServer(async (req,res)=>{
     }
     const id = Number(route[1])
     if(!suggestion && req.method==='GET' && !route[1]){
-      const items=db.prepare('SELECT * FROM items ORDER BY id').all()
+      const items=listItems.all()
       for(const item of items) item.matchedImage=matchedImage(item)
       return json(items)
     }
@@ -239,11 +266,21 @@ export const server = createServer(async (req,res)=>{
       check(db.prepare('DELETE FROM items WHERE id=?').run(id).changes,'Item missing',404)
       return json({deleted:id})
     }
+    if(req.method==='PATCH' && id){
+      const {parent,position}=await readJSON(req,2048)
+      const item=find.get(id)
+      check(item,'Item missing',404)
+      check(parent===item.parent,'Tile moved to another folder. Refresh and try again.',409)
+      check(position!==undefined,'Choose a position')
+      transaction(()=>placeItem(id,parent,position))
+      return json({id,parent,position})
+    }
     check(id ? req.method==='PUT' : req.method==='POST' && !route[1],'Method not allowed',405)
     const body=await readJSON(req)
     const item=id?find.get(id):null
     const {name="",url=null,parent=item?.parent ?? null,image=null,imageSource=null,kind="link"}=body
-    validateFields({name,url,image,imageSource},suggestion)
+    const {backgroundColor=item?.backgroundColor ?? null}=body
+    validateFields({name,url,image,imageSource,backgroundColor},suggestion)
     if(suggestion){
       check(kind==='link' || (kind==='folder' && !url),'Invalid suggestion kind')
       check(name.trim()||url||image,'Enter a website or name')
@@ -254,10 +291,13 @@ export const server = createServer(async (req,res)=>{
       check(item,'Item missing',404)
       check(Boolean(item.url)===Boolean(url),'Cannot change item type')
       check(item.url || item.parent===parent,'Cannot move folders')
-      db.prepare('UPDATE items SET name=?,url=?,parent=?,image=?,imageSource=? WHERE id=?').run(name.trim(),url,parent,image,imageSource,id)
+      transaction(()=>{
+        db.prepare('UPDATE items SET name=?,url=?,parent=?,image=?,imageSource=?,backgroundColor=? WHERE id=?').run(name.trim(),url,parent,image,imageSource,backgroundColor,id)
+        if(parent!==item.parent || body.position!==undefined) placeItem(id,parent,body.position)
+      })
       return json(find.get(id))
     }
-    return json(find.get(insert.run(name.trim(),url,parent,image,imageSource).lastInsertRowid),201)
+    return json(find.get(insert.run(name.trim(),url,parent,image,imageSource,backgroundColor).lastInsertRowid),201)
   }catch(error){
     if(res.headersSent || res.destroyed || (shutdown.signal.aborted && error.code==='ECONNRESET')) return
     const status=error.status || (error instanceof SyntaxError?400:error.code==='ENOENT'?404:500)

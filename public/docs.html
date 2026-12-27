@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>API docs · {{title}}</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/docs.css">
+<body>
+<header><nav>
+  <a href="/" class="brand"><img src="/favicon.svg" width="32" height="32" alt=""><span>{{title}}</span></a>
+  <a href="/openapi.json" download="tzlab-dash.openapi.json" class="spec">↓ OpenAPI JSON</a>
+</nav></header>
+<main>
+  <h1>API explorer</h1>
+  <p>Requests run on <code id="origin"></code>. This dashboard is shared and has no authentication.</p>
+  <div class="toolbar">
+    <input type="search" id="filter" placeholder="Filter by method, path or keyword" aria-label="Filter endpoints">
+    <button type="button" id="collapse">Collapse all</button>
+  </div>
+  <p role="status" id="status">Loading endpoints…</p>
+  <div id="endpoints"></div>
+</main>
+<template id="endpoint">
+  <details>
+    <summary><strong></strong><code></code><span></span></summary>
+    <div class="content">
+      <p class="description"></p>
+      <form>
+        <div class="inputs"></div>
+        <div class="actions">
+          <button type="submit">Send request</button>
+          <button type="reset">Reset</button>
+        </div>
+      </form>
+      <div class="result" role="status"></div>
+      <h3>Responses</h3>
+      <div class="responses"></div>
+    </div>
+  </details>
+</template>
+<script type="module" src="/docs.js"></script>
+</body>
+</html>

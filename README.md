@@ -66,6 +66,10 @@ Use Add to create links or folders. Open a folder to add items inside it. The do
 
 To move a bookmark, click the dots on its tile, choose a destination under **Save in**, then click **Save**. Select **Home** to move it out of a folder. Nested folders show their full path. The dashboard opens the destination after the move.
 
+Drag a bookmark or folder onto another tile to take its position on the current page. The blue line shows where it will land. Drop on **Add new** to move it to the end. Home and each folder have their own saved order. To reorder by keyboard or on a touchscreen, open the tile’s **•••** menu, select **Position** and click **Save**. This also works from search results, where dragging is disabled.
+
+When adding or editing a link, choose a **Tile background** swatch or use the multicolour picker for a custom colour. Check the preview and click **Save**. The same colour appears in light and dark themes and in folder previews. Choose **Auto** to restore the default background. Backups include each link’s colour and position.
+
 Choose **Browse icons** when adding or editing a link or folder. Browse the built-in SVGs by page, filter by collection (Dashboard, Simple Icons or Lucide), or search by name, filename or keyword. For example, try `media` for video icons or `sonar` for Sonarr. Select an icon to preview it in the editor, then click **Save**. Browsing and saving a manual choice work without AI, and automatic matching won't replace it. **Upload image** lets you use your own artwork instead.
 
 ### Change the title and theme
@@ -159,6 +163,14 @@ On startup, `suggestion.config` reports the requested and active providers, mode
 
 Logs include matched icon identifiers and categories. They omit API keys, bookmark URLs, typed names, image data and raw provider responses.
 
+## Interactive API docs
+
+Open **Settings → API docs** to launch the [API explorer](http://127.0.0.1:3000/api/docs) in a new tab. Filter by method, path or keyword. Expand an operation to see its parameters, edit a request and inspect the response. Try **GET /api/settings** first.
+
+Requests run against the current dashboard. The explorer asks for confirmation before changing shared data or requesting a suggestion that may use AI quota. For a restore, preview the file first and supply the returned token with the same file. Reload the dashboard to see changes made through the explorer.
+
+The explorer is served entirely by the app. Download [OpenAPI JSON](http://127.0.0.1:3000/openapi.json) for use with other API clients. On a different host, use the same paths (`/api/docs` and `/openapi.json`) on your dashboard's origin.
+
 ## Database API
 
 - `GET /api/database/export` downloads a consistent SQLite snapshot as an attachment.
@@ -171,9 +183,11 @@ Logs include matched icon identifiers and categories. They omit API keys, bookma
 - PUT /api/settings saves both values, for example `{"title":"Home Lab","theme":"dark"}`. The title must contain 1 to 80 characters. The theme must be `light` or `dark`.
 
 - GET /api/icons lists the built-in SVGs with `slug`, `name`, `collection` and optional `keywords`. Fetch an SVG at `/icons/{slug}.svg`. To keep a manual selection, include both `image` and `imageSource` when creating or editing an item, for example `{"name":"Media","image":"/icons/local-video.svg","imageSource":"library"}`.
-- GET /api/items lists the dashboard. An optional `matchedImage` path lets older bookmarks display matching artwork without changing their saved image.
+- GET /api/items lists the dashboard. Filter by `parent` to get each page in its saved order. An optional `matchedImage` path lets older bookmarks display matching artwork without changing their saved image.
 - POST /api/items creates an item. Example body `{"name":"Python","url":"https://python.org","parent":null,"image":"/icons/python.svg"}`. Null or omitted URL creates a folder. Parent is a folder ID or null. Images can also be PNG, JPEG or WebP data URLs. Request bodies must be under 500,000 characters.
-- PUT /api/items/:id updates an item without changing its type. To move a bookmark, set `parent` to a folder ID or `null` for Home. Omit `parent` to keep the current location. Folders cannot be moved. Include the name, URL, image and any imageSource to retain them.
+- For links, POST and PUT accept an optional `backgroundColor` in six-digit hex format, for example `"#143c51"`. Send `null` for automatic colour. Omitting the field on PUT preserves the existing selection.
+- PATCH /api/items/:id reorders a tile within its current page. Send the current `parent` and a one-based `position`, for example `{"parent":null,"position":1}` to put a Home tile first. A different parent returns HTTP 409.
+- PUT /api/items/:id updates an item without changing its type. To move a bookmark, set `parent` to a folder ID or `null` for Home. Omit `parent` to keep the current location. Folders can be reordered within their page. Set `position` to choose a slot. Otherwise, moving to a different page appends the bookmark and edits on the same page retain its position. Include the name, URL, image and any imageSource to retain them.
 - DELETE /api/items/:id removes the item and any descendants.
 - GET /api/suggest reports the active provider (`gemini`, `openai` or `local`) without exposing credentials.
 - POST /api/suggest accepts `kind` (`link` by default, or `folder` without a URL), optional name, URL (field `url`) and raster data URL (field `image`). Returns name, icon slug, status (`ai`, `offline` or `unavailable`) and the provider if an AI request was attempted. For an online match, store the returned `image` data URL and `imageSource` (`dashboard-icons` or `google-favicon`) together on the item. The optional `alternative` contains another such pair. Otherwise use `/icons/{slug}.svg` or keep the uploaded image.

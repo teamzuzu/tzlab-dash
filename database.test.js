@@ -119,7 +119,7 @@ test('failed writes roll back the entire restore',async t=>{
 
 test('empty and pre-imageSource backups can be restored',async()=>{
   const data=await backup()
-  for(const sql of ['ALTER TABLE items DROP COLUMN imageSource','DELETE FROM items']){
+  for(const sql of ['ALTER TABLE items DROP COLUMN backgroundColor; ALTER TABLE items DROP COLUMN position; ALTER TABLE items DROP COLUMN imageSource','DELETE FROM items']){
     const edited=changeBackup(data,sql)
     const {token}=await preview(edited)
     assert.equal((await restore(edited,token)).status,200)
@@ -198,4 +198,68 @@ test('bookmarks move to newer nested folders and Home without changing identity 
   assert.deepEqual(await (await update(link,{parent:null})).json(),link)
   await fetch(base+'items/'+folder.id,{method:'DELETE'})
   assert.deepEqual((await items()).filter(item=>item.id===link.id),[link])
+})
+
+test('position changes stay within one page and survive backups, edits and deletions',async()=>{
+  const group=await add({name:'Group'})
+  const parent=group.id
+  const a=await add({name:'One',parent,url:'https://one.example/',image:'/icons/topic-music.svg',imageSource:'library'})
+  const b=await add({name:'Two',parent,url:'https://two.example/'})
+  const c=await add({name:'Nested',parent})
+  const child=await add({name:'Child',parent:c.id,url:'https://three.example/'})
+  const order=async folder=>(await items()).filter(i=>i.parent===folder).map(i=>i.id)
+  const original=await order(null)
+  const update=(id,body,method='PATCH')=>fetch(base+'items/'+id,{
+    method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+  })
+  for(const position of [0,4,-1,1.5,'1',null,undefined]){
+    assert.equal((await update(b.id,{parent,position})).status,400)
+  }
+  assert.equal((await update(b.id,{parent:null,position:1})).status,409)
+  assert.deepEqual(await order(parent),[a.id,b.id,c.id])
+  assert.equal((await update(a.id,{parent,position:3})).status,200)
+  assert.deepEqual(await order(parent),[b.id,c.id,a.id])
+  assert.deepEqual(await order(null),original)
+  assert.deepEqual(await order(c.id),[child.id])
+  const data=await backup()
+  const legacy=changeBackup(data,'ALTER TABLE items DROP COLUMN backgroundColor; ALTER TABLE items DROP COLUMN position')
+  assert.equal((await restore(legacy,(await preview(legacy)).token)).status,200)
+  assert.deepEqual(await order(parent),[a.id,b.id,c.id])
+  assert.equal((await restore(data,(await preview(data)).token)).status,200)
+  assert.deepEqual(await order(parent),[b.id,c.id,a.id])
+  assert.deepEqual((await items()).find(i=>i.id===a.id),a)
+  assert.equal((await update(c.id,{...c,position:1},'PUT')).status,200)
+  assert.equal((await update(b.id,{...b,name:'Renamed'},'PUT')).status,200)
+  assert.deepEqual(await order(parent),[c.id,b.id,a.id])
+  assert.equal((await update(child.id,{...child,parent,position:9},'PUT')).status,400)
+  assert.deepEqual(await order(c.id),[child.id])
+  assert.equal((await update(child.id,{...child,parent,position:2},'PUT')).status,200)
+  assert.deepEqual(await order(parent),[c.id,child.id,b.id,a.id])
+  await fetch(base+'items/'+b.id,{method:'DELETE'})
+  const d=await add({name:'Four',parent})
+  assert.deepEqual(await order(parent),[c.id,child.id,a.id,d.id])
+})
+
+test('link backgrounds persist through edits and backups and can be reset to automatic',async()=>{
+  const link=await add({name:'Music',url:'https://music.example/',image:'/icons/topic-music.svg',imageSource:'library',backgroundColor:'#143c51'})
+  assert.equal(link.backgroundColor,'#143c51')
+  const folder=await add({name:'Audio'})
+  const save=(item,backgroundColor)=>fetch(base+'items/'+item.id,{
+    method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...item,backgroundColor})
+  })
+  assert.equal((await save(folder,'#143c51')).status,400)
+  for(const invalid of ['red','#fff','#ffffff00','url(https://example.org)',123]){
+    assert.equal((await save(link,invalid)).status,400)
+  }
+  const moved=await (await save({...link,parent:folder.id})).json()
+  assert.equal(moved.backgroundColor,link.backgroundColor)
+  const data=await backup()
+  const invalid=changeBackup(data,"UPDATE items SET backgroundColor='red' WHERE id="+link.id)
+  assert.equal((await upload('preview',invalid)).status,400)
+  const legacy=changeBackup(data,'ALTER TABLE items DROP COLUMN backgroundColor')
+  assert.equal((await restore(legacy,(await preview(legacy)).token)).status,200)
+  assert.equal((await items()).find(i=>i.id===link.id).backgroundColor,null)
+  assert.equal((await restore(data,(await preview(data)).token)).status,200)
+  assert.deepEqual((await items()).find(i=>i.id===link.id),moved)
+  assert.equal((await (await save(moved,null)).json()).backgroundColor,null)
 })

@@ -2,7 +2,7 @@ import {sites} from './sites.js'
 const $=selector=>document.querySelector(selector)
 const el=(tag,cls='',text='')=>Object.assign(document.createElement(tag),{className:cls,textContent:text})
 const dialog=$('#editor'), title=$('#title'), url=$('#url'), search=$('#search')
-let items=[],editing,folder,image,imageSource,alternative,version=0
+let items=[],editing,folder,image,imageSource,alternative,backgroundColor=null,version=0
 const sourceNames={'dashboard-icons':'Dashboard Icons','google-favicon':'Google favicon'}
 const providerNames={gemini:'Google Gemini',openai:'OpenAI'}
 const localHint='Matching runs locally.'
@@ -24,19 +24,29 @@ async function refresh(){
     return true
   }catch(e){$('#message').textContent=e.message}
 }
+function darkBackground(hex){
+  const [r,g,b]=hex.slice(1).match(/../g).map(pair=>{
+    const n=parseInt(pair,16)/255
+    return n<=.04045?n/12.92:((n+.055)/1.055)**2.4
+  })
+  return .2126*r+.7152*g+.0722*b<.179
+}
 function artwork(item,face){
+  const colour=item.backgroundColor
+  const dark=colour && darkBackground(colour)
   const site=sites.find(([name,host])=>item.url && new URL(item.url).hostname.replace(/^www\./,'')===host)
   const preset=site && '/icons/'+site[0].toLowerCase()+'.svg'
   const src=(!item.image && preset) || item.matchedImage || item.image
   if(src?.startsWith('data:') && !item.imageSource){
     const img=el('img')
-    img.style='width:100%;height:100%;min-height:0;object-fit:contain;grid-area:1/1'
+    img.className='uploaded'
     img.src=src
     face.append(img)
   }else if(item.imageSource || src?.startsWith('/icons/local-')){
     const img=el('img','artwork')
     img.alt=''
     img.src=src
+    if(dark && src.startsWith('/icons/') && !src.startsWith('/icons/local-')) img.style.filter='invert(1)'
     if(src.startsWith('/icons/local-light-')) face.style.background='#18395d'
     face.append(img)
   }else if(src){
@@ -47,11 +57,12 @@ function artwork(item,face){
     logo.style.setProperty('--icon','url("'+src+'")')
     const ink=branded?site[3]||'white':'#18395d'
     const monochrome=neutral && (!branded || ink==='#111' || ink==='#222')
-    logo.style.setProperty('--color',monochrome?'var(--neutral-ink,'+ink+')':ink)
+    const autoInk=monochrome?'var(--neutral-ink,'+ink+')':ink
+    logo.style.setProperty('--color',colour?(dark?'white':'black'):autoInk)
     if(src==='/icons/google.svg') logo.style.background='conic-gradient(from -44deg,#ea4335 0 24%,#4285f4 24% 50%,#34a853 50% 78%,#fbbc05 78% 95%,#ea4335 95%)'
     if(src==='/icons/figma.svg') logo.style.background='linear-gradient(#ff6350 33%,#9280ff 33% 66%,#15cd99 66%)'
     face.append(logo)
-  }else if(!item.url){
+  }else if(!item.url && !colour){
     face.classList.add('collection')
     const mini=el('section','mini')
     for(const child of children(item.id).slice(0,4)){
@@ -64,12 +75,68 @@ function artwork(item,face){
   }else{
     face.style.background='hsl('+item.id*137+' 53% 43%)'
     const letter=el('strong','',Array.from(item.name)[0].toUpperCase())
-    letter.style='color:white;font-size:2.5em'
+    letter.style.color=colour && !dark?'black':'white'
+    letter.style.fontSize='2.5em'
     face.append(letter)
   }
+  if(colour){
+    face.classList.add('custom-bg')
+    face.style.background=colour
+  }
+}
+const grid=$('#grid')
+let dragging, dropTarget, savingOrder=false
+function clearDrop(){
+  dropTarget?.classList.remove('drop-before','drop-after')
+  dropTarget=null
+}
+function endDrag(){
+  clearDrop()
+  dragging?.classList.remove('dragging')
+  dragging=null
+}
+grid.ondragstart=e=>{
+  const card=e.target.closest('article[data-slot]')
+  if(!card || savingOrder)return e.preventDefault()
+  dragging=card
+  e.dataTransfer.effectAllowed='move'
+  e.dataTransfer.setData('text/plain',card.querySelector('.caption').textContent)
+  card.classList.add('dragging')
+}
+grid.ondragover=e=>{
+  if(!dragging)return
+  e.preventDefault()
+  e.dataTransfer.dropEffect='move'
+  const target=e.target.closest('[data-slot]')
+  if(target===dropTarget)return
+  clearDrop()
+  if(!target || target===dragging)return
+  dropTarget=target
+  const before=Number(target.dataset.slot)<Number(dragging.dataset.slot) || target.tagName==='BUTTON'
+  target.classList.add(before?'drop-before':'drop-after')
+}
+grid.ondragleave=e=>{
+  if(!grid.contains(e.relatedTarget)) clearDrop()
+}
+grid.ondragend=endDrag
+grid.ondrop=async e=>{
+  if(!dragging)return
+  e.preventDefault()
+  const target=e.target.closest('[data-slot]')
+  const id=dragging.dataset.id
+  const from=dragging.dataset.slot
+  endDrag()
+  if(!target || target.dataset.slot===from)return
+  savingOrder=true
+  try{
+    await api('items/'+id,'PATCH',{parent:current(),position:Number(target.dataset.slot)})
+    await refresh()
+  }catch(error){$('#message').textContent=error.message}
+  finally{savingOrder=false}
 }
 function render(){
-  const grid=$('#grid'), nav=$('nav'), query=search.value.trim().toLowerCase()
+  endDrag()
+  const nav=$('nav'), query=search.value.trim().toLowerCase()
   grid.replaceChildren()
   nav.replaceChildren()
   if(current() && !query){
@@ -80,7 +147,7 @@ function render(){
   }
   const visible=query?items.filter(i=>(i.name+' '+(i.url||'')).toLowerCase().includes(query)):children(current())
   $('#message').textContent=query&&!visible.length?'No matching bookmarks or folders.':''
-  for(const item of visible){
+  for(const [index,item] of visible.entries()){
     const card=el('article'), a=el('a','tile'), face=el('div','face')
     a.href=item.url||'#'+item.id
     if(!item.url) a.onclick=()=>{search.value='';render()}
@@ -93,21 +160,74 @@ function render(){
     edit.setAttribute('aria-label','Edit '+item.name)
     edit.onclick=()=>openForm(item)
     card.append(a,edit)
+    if(!query && visible.length>1){
+      card.dataset.id=item.id
+      card.dataset.slot=index+1
+      card.draggable=true
+      a.draggable=false
+      for(const img of a.querySelectorAll('img')) img.draggable=false
+    }
     grid.append(card)
   }
   if(!query){
     const add=el('button','tile')
+    add.dataset.slot=visible.length
     add.append(el('div','face plus','＋'),el('span','caption','Add new'))
     add.onclick=()=>openForm()
     grid.append(add)
   }
 }
+const colourPicker=$('#tile-colour')
+const presets={White:'#ffffff',Navy:'#18395d',Blue:'#3478dc',Purple:'#7554c7',Teal:'#087b71',Coral:'#f58a70'}
+for(const [name,hex] of Object.entries(presets)){
+  const button=el('button','swatch')
+  button.type='button'
+  button.title=name
+  button.setAttribute('aria-label',name)
+  button.value=hex
+  button.style.backgroundColor=hex
+  button.onclick=()=>setColour(hex)
+  $('#custom-colour').before(button)
+}
+function previewTile(){
+  const preview=$('#tile-preview')
+  preview.replaceChildren()
+  preview.hidden=!image && (folder || !backgroundColor)
+  if(preview.hidden)return
+  if(folder){
+    const img=el('img')
+    img.src=image
+    preview.append(img)
+  }else{
+    const face=el('div','face')
+    const link=address()
+    artwork({id:editing?.id || 0,name:title.value.trim() || '?',url:link && URL.canParse(link)?link:null,
+      image,imageSource,backgroundColor},face)
+    preview.append(face)
+  }
+  const img=preview.querySelector('img')
+  if(img) img.id='preview'
+}
+function setColour(colour){
+  backgroundColor=colour?.toLowerCase() || null
+  if(backgroundColor) colourPicker.value=backgroundColor
+  $('#colour-value').textContent=backgroundColor?.toUpperCase() || ''
+  for(const button of $('#swatches').querySelectorAll('button')){
+    button.setAttribute('aria-pressed',String((button.value || null)===backgroundColor))
+  }
+  const custom=backgroundColor && !Object.values(presets).includes(backgroundColor)
+  $('#custom-colour').classList.toggle('selected',!!custom)
+  $('#custom-colour').style.background=custom?backgroundColor:''
+  previewTile()
+}
+$('#auto-colour').onclick=()=>setColour(null)
+colourPicker.oninput=()=>setColour(colourPicker.value)
 function showImage(value,source=null,other=null){
   image=value
   imageSource=source
   alternative=other
-  $('#preview').hidden=$('#clear').hidden=!image
-  if(value) $('#preview').src=value
+  $('#clear').hidden=!image
+  previewTile()
   $('#alternate').hidden=!other
   if(other){
     $('#alternate img').src=other.image
@@ -128,6 +248,8 @@ function setType(value){
   $('#link').classList.toggle('active',!folder)
   $('#address').hidden=folder
   $('#destination').hidden=folder
+  $('#tile-colours').hidden=folder
+  previewTile()
   $('#chrome').hidden=folder || !!editing
   $('#editor h2').textContent=(editing?'Edit ':'Add ')+(folder?'folder':'link')
 }
@@ -145,6 +267,17 @@ function invalidate(){
   $('#hint').textContent=folder?folderHint:matchingHint
   $('#error').textContent=''
 }
+function updatePosition(){
+  const parent=folder?editing.parent:Number($('#parent').value)||null
+  const siblings=children(parent)
+  const sameFolder=parent===editing.parent
+  const count=siblings.length+(sameFolder?0:1)
+  const initial=sameFolder?siblings.indexOf(editing)+1:count
+  $('#placement').hidden=count<2
+  $('#position').replaceChildren(...Array.from({length:count},(_,i)=>new Option((i+1)+' of '+count,i+1)))
+  $('#position').value=initial
+}
+$('#parent').onchange=()=>{if(editing)updatePosition()}
 function openForm(item){
   editing=item
   $('#editor form').reset()
@@ -157,9 +290,12 @@ function openForm(item){
   $('#tabs').hidden=!!item
   $('#remove').hidden=!item
   setType(item && !item.url)
+  $('#placement').hidden=true
+  if(editing) updatePosition()
   invalidate()
   title.value=item?.name||''
   url.value=item?.url||''
+  setColour(item?.backgroundColor)
   showImage(item?.matchedImage||item?.image||null,item?.imageSource)
   dialog.showModal()
   const first=folder?title:url
@@ -234,7 +370,7 @@ $('#suggest').onclick=()=>suggest()
 dialog.onclose=invalidate
 $('#close').onclick=()=>dialog.close()
 $('#add').onclick=()=>openForm()
-title.oninput=url.oninput=invalidate
+title.oninput=url.oninput=()=>{invalidate();previewTile()}
 $('#editor form').onsubmit=async e=>{
   e.preventDefault()
   if(!folder&&!address())return $('#error').textContent='Enter a website.'
@@ -248,11 +384,14 @@ $('#editor form').onsubmit=async e=>{
   try{
     const originalParent=editing?editing.parent:current()
     const parent=folder?originalParent:Number($('#parent').value)||null
+    const position=editing?Number($('#position').value):undefined
+    const reposition=editing && (parent!==originalParent || position!==children(parent).indexOf(editing)+1)
     // A display-only match shouldn't replace the stored artwork during a move.
     const keepImage=editing?.matchedImage && image===editing.matchedImage && !imageSource &&
       title.value===editing.name && address()===editing.url
     await api(editing?'items/'+editing.id:'items',editing?'PUT':'POST',{
-      name:title.value,url:address(),parent,image:keepImage?editing.image:image,imageSource
+      name:title.value,url:address(),parent,image:keepImage?editing.image:image,imageSource,
+      position:reposition?position:undefined,backgroundColor:folder?null:backgroundColor
     })
     dialog.close()
     search.value=''

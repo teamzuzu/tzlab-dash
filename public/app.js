@@ -21,6 +21,7 @@ async function refresh(){
   try{
     items=await api('items')
     render()
+    return true
   }catch(e){$('#message').textContent=e.message}
 }
 function artwork(item,face){
@@ -41,9 +42,12 @@ function artwork(item,face){
   }else if(src){
     const logo=el('div','logo')
     const branded=src===preset
-    face.style.background=branded?site[2]:'#fff'
+    const neutral=!branded || site[2]==='#fff'
+    face.style.background=neutral?'var(--neutral-tile,#fff)':site[2]
     logo.style.setProperty('--icon','url("'+src+'")')
-    logo.style.setProperty('--color',branded?site[3]||'white':'#18395d')
+    const ink=branded?site[3]||'white':'#18395d'
+    const monochrome=neutral && (!branded || ink==='#111' || ink==='#222')
+    logo.style.setProperty('--color',monochrome?'var(--neutral-ink,'+ink+')':ink)
     if(src==='/icons/google.svg') logo.style.background='conic-gradient(from -44deg,#ea4335 0 24%,#4285f4 24% 50%,#34a853 50% 78%,#fbbc05 78% 95%,#ea4335 95%)'
     if(src==='/icons/figma.svg') logo.style.background='linear-gradient(#ff6350 33%,#9280ff 33% 66%,#15cd99 66%)'
     face.append(logo)
@@ -142,7 +146,7 @@ function invalidate(){
 }
 function openForm(item){
   editing=item
-  $('form').reset()
+  $('#editor form').reset()
   $('#chrome').open=false
   if(!editing){
     const folders=items.filter(i=>!i.url).map(i=>new Option(folderPath(i),i.id))
@@ -230,7 +234,7 @@ dialog.onclose=invalidate
 $('#close').onclick=()=>dialog.close()
 $('#add').onclick=()=>openForm()
 title.oninput=url.oninput=invalidate
-$('form').onsubmit=async e=>{
+$('#editor form').onsubmit=async e=>{
   e.preventDefault()
   if(!folder&&!address())return $('#error').textContent='Enter a website.'
   if(!folder && !editing && !image){
@@ -378,4 +382,156 @@ $('#browse').onclick=async()=>{
     }
   }
   filterIcons()
+}
+
+const settings=$('#settings-panel'), backupFile=$('#backup-file'), review=$('#backup-review')
+const appearance=$('#appearance'), dashboardTitle=$('#dashboard-title')
+let savedAppearance={title:$('#brand-title').textContent,theme:document.documentElement.dataset.theme}
+function applyAppearance({title,theme}){
+  document.documentElement.dataset.theme=theme
+  document.title=title
+  $('#brand-title').textContent=title
+  $('.brand').title=title
+  $('#bookmarklet').textContent='Save to '+(title==='TZLab Dash'?'TZLab':title)
+}
+function resetAppearance(){
+  dashboardTitle.value=savedAppearance.title
+  appearance.elements.theme.value=savedAppearance.theme
+  $('#appearance-error').textContent=''
+  applyAppearance(savedAppearance)
+}
+function previewAppearance(){
+  applyAppearance({title:dashboardTitle.value.trim() || savedAppearance.title,theme:appearance.elements.theme.value})
+}
+function showDatabase(show){
+  appearance.hidden=show
+  $('#database').hidden=!show
+  $('#show-appearance').setAttribute('aria-pressed',String(!show))
+  $('#show-database').setAttribute('aria-pressed',String(show))
+  if(show) applyAppearance(savedAppearance)
+  else previewAppearance()
+}
+applyAppearance(savedAppearance)
+$('#show-appearance').onclick=()=>showDatabase(false)
+$('#show-database').onclick=()=>showDatabase(true)
+$('#cancel-appearance').onclick=$('#settings-close').onclick=()=>{
+  applyAppearance(savedAppearance)
+  settings.close()
+}
+appearance.oninput=()=>{
+  $('#appearance-error').textContent=''
+  previewAppearance()
+}
+appearance.onsubmit=async e=>{
+  e.preventDefault()
+  busySettings(true)
+  try{
+    savedAppearance=await api('settings','PUT',{title:dashboardTitle.value,theme:appearance.elements.theme.value})
+    applyAppearance(savedAppearance)
+    settings.close()
+  }catch(e){$('#appearance-error').textContent=e.message}
+  finally{busySettings(false)}
+}
+
+let backupToken
+function counts({links,folders}){
+  return links+(links===1?' link':' links')+' · '+folders+(folders===1?' folder':' folders')
+}
+function backupStatus(message,error=false){
+  $('#backup-status').textContent=message
+  $('#backup-status').classList.toggle('error',error)
+}
+function resetReview(){
+  backupToken=null
+  backupFile.value=''
+  review.hidden=true
+  backupStatus('')
+}
+function busySettings(busy){
+  for(const control of settings.querySelectorAll('button,input')) control.disabled=busy
+}
+$('#settings').onclick=()=>{
+  resetAppearance()
+  showDatabase(false)
+  resetReview()
+  const links=items?.filter(item=>item.url).length
+  $('#database-count').textContent=items?counts({links,folders:items.length-links}):'Counts unavailable'
+  settings.showModal()
+}
+settings.oncancel=e=>{
+  if($('#restore').disabled) e.preventDefault()
+  else applyAppearance(savedAppearance)
+}
+$('#cancel-restore').onclick=()=>{
+  resetReview()
+  $('#choose-backup').focus()
+}
+$('#export-backup').onclick=async()=>{
+  busySettings(true)
+  backupStatus('Preparing backup…')
+  try{
+    const response=await fetch('/api/database/export')
+    if(!response.ok) throw Error('Could not export the database. Try again.')
+    const link=el('a')
+    link.href=URL.createObjectURL(await response.blob())
+    link.download=response.headers.get('Content-Disposition').match(/filename="([^"]+)"/)[1]
+    link.click()
+    setTimeout(()=>URL.revokeObjectURL(link.href),60000)
+    backupStatus('Backup download started.')
+  }catch(e){backupStatus(e.message,true)}
+  finally{busySettings(false)}
+}
+async function sendBackup(action){
+  const file=backupFile.files[0]
+  if(file.size>128*1024*1024) throw Error('Choose a backup of 128 MiB or less.')
+  const headers={'Content-Type':'application/octet-stream'}
+  if(action==='import') headers['X-Backup-Token']=backupToken
+  const response=await fetch('/api/database/'+action,{method:'POST',headers,body:file})
+  if(response.status===413) throw Error('This backup exceeds the server’s upload limit.')
+  const data=await response.json()
+  if(!response.ok) throw Error(data.error)
+  return data
+}
+$('#choose-backup').onclick=()=>{
+  resetReview()
+  backupFile.click()
+}
+backupFile.onchange=async()=>{
+  const file=backupFile.files[0]
+  if(!file)return
+  busySettings(true)
+  backupStatus('Checking backup…')
+  try{
+    const preview=await sendBackup('preview')
+    backupToken=preview.token
+    $('#database-count').textContent=counts(preview.current)
+    $('#backup-name').textContent=file.name
+    $('#backup-count').textContent=counts(preview)
+    $('#backup-warning').textContent=preview.appearance
+      ?'This will replace all links, folders, images, the title and theme for everyone.'
+      :'This will replace all links, folders and images. Your current title and theme will stay the same.'
+    backupStatus('')
+    review.hidden=false
+    review.scrollIntoView({block:'nearest'})
+  }catch(e){backupStatus(e.message,true)}
+  finally{busySettings(false)}
+}
+$('#restore').onclick=async()=>{
+  if(!backupToken)return
+  busySettings(true)
+  backupStatus('Restoring dashboard…')
+  try{
+    const restored=await sendBackup('import')
+    savedAppearance=restored.appearance
+    resetAppearance()
+    resetReview()
+    search.value=''
+    history.replaceState(null,'',location.pathname)
+    const updated=await refresh()
+    $('#database-count').textContent=counts(restored)
+    backupStatus(updated?'Dashboard restored.':'Database restored. Reload this page to see the changes.',!updated)
+  }catch(e){
+    resetReview()
+    backupStatus(e.message,true)
+  }finally{busySettings(false)}
 }

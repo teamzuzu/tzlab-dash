@@ -66,6 +66,20 @@ Use Add to create links or folders. Open a folder to add items inside it. The do
 
 Choose **Browse icons** when adding or editing a link or folder. Browse the built-in SVGs by page, filter by collection (Dashboard, Simple Icons or Lucide), or search by name, filename or keyword. For example, try `media` for video icons or `sonar` for Sonarr. Select an icon to preview it in the editor, then click **Save**. Browsing and saving a manual choice work without AI, and automatic matching won't replace it. **Upload image** lets you use your own artwork instead.
 
+### Change the title and theme
+
+Open the gear next to **Add** and select **Appearance**. Enter a dashboard title of up to 80 characters and choose **Light** or **Dark** to preview the change. **Save changes** updates the shared dashboard. Other open tabs pick up changes on reload. **Cancel** discards the preview.
+
+The title appears in the dashboard header and browser tab. The defaults are *TZLab Dash* and the light theme. Both settings are stored in SQLite.
+
+### Export or restore the database
+
+Open **Settings** using the gear next to **Add**. Under **Database**, choose **Download backup** to save a dated `.sqlite` file while the app is running. It includes links, nested folders, saved images, references to built-in icons, the dashboard title and the theme. Keep the file private. It contains the full bookmark URLs and images. API keys and environment settings stay on the server.
+
+To restore a backup on this dashboard or another TZLab Dash instance, select **Choose backup**. Review the filename and link and folder counts. **Replace dashboard** replaces the entire shared dashboard, including any changes since the backup. Download the current database first if you might want to undo the restore. You can cancel during review. Older backups without appearance settings leave the current title and theme in place.
+
+The server checks the backup and restores the items in one SQLite transaction. If the dashboard changes after review, select the file again. Imports accept TZLab Dash SQLite files up to 128 MiB. Built-in icons referenced by the backup must be available on the destination server. If an Ingress or reverse proxy has a smaller upload limit, increase its limit or use the Kubernetes port-forward described above.
+
 ### Save a page from Chrome
 
 1. Open the dashboard at the address you normally use. Click **Add**, then expand **Save from Chrome** at the bottom of the link form.
@@ -143,7 +157,16 @@ On startup, `suggestion.config` reports the requested and active providers, mode
 
 Logs include matched icon identifiers and categories. They omit API keys, bookmark URLs, typed names, image data and raw provider responses.
 
+## Database API
+
+- `GET /api/database/export` downloads a consistent SQLite snapshot as an attachment.
+- `POST /api/database/preview` accepts the raw backup bytes as `application/octet-stream` and returns `links`, `folders`, the `appearance` settings (null for older backups), the `current` dashboard counts and a confirmation `token`. It leaves the dashboard unchanged.
+- `POST /api/database/import` accepts the same file and content type with the preview token in the `X-Backup-Token` header. It returns the restored counts and active `appearance` settings. A missing or stale token, a changed file or a server restart requires a new preview (HTTP 409).
+
 ## JSON API
+
+- GET /api/settings returns the shared dashboard title and theme.
+- PUT /api/settings saves both values, for example `{"title":"Home Lab","theme":"dark"}`. The title must contain 1 to 80 characters. The theme must be `light` or `dark`.
 
 - GET /api/icons lists the built-in SVGs with `slug`, `name`, `collection` and optional `keywords`. Fetch an SVG at `/icons/{slug}.svg`. To keep a manual selection, include both `image` and `imageSource` when creating or editing an item, for example `{"name":"Media","image":"/icons/local-video.svg","imageSource":"library"}`.
 - GET /api/items lists the dashboard. An optional `matchedImage` path lets older bookmarks display matching artwork without changing their saved image.

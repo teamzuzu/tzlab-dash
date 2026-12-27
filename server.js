@@ -1,11 +1,15 @@
 import {imageSources} from './artwork.js'
 import {files,iconCatalog,suggest,matchingProvider,matchedImage,logMatchingConfig,logMatching} from './icons.js'
-import {existsSync} from 'node:fs'
+import {existsSync,createReadStream} from 'node:fs'
+import {createHash,randomUUID} from 'node:crypto'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {pipeline} from 'node:stream/promises'
 import {fileURLToPath} from 'node:url'
 if(existsSync('.env')) process.loadEnvFile()
 import {createServer} from 'node:http'
 import {DatabaseSync} from 'node:sqlite'
-import {readFile} from 'node:fs/promises'
+import {readFile,mkdtemp,open,rm,stat} from 'node:fs/promises'
 import {sites} from './public/sites.js'
 
 const shutdown = new AbortController()
@@ -15,6 +19,10 @@ db.exec('CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY AUTOINCREMENT, 
 if(!db.prepare('PRAGMA table_info(items)').all().some(column=>column.name==='imageSource')){
   db.exec('ALTER TABLE items ADD COLUMN imageSource TEXT')
 }
+db.exec('CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1), title TEXT NOT NULL, theme TEXT NOT NULL)')
+db.exec("INSERT OR IGNORE INTO settings VALUES (1,'TZLab Dash','light')")
+const readSettings=db.prepare('SELECT title,theme FROM settings WHERE id=1')
+const saveSettings=db.prepare('UPDATE settings SET title=?,theme=? WHERE id=1')
 const insert = db.prepare('INSERT INTO items(name,url,parent,image,imageSource) VALUES (?,?,?,?,?)')
 if (!db.prepare('PRAGMA user_version').get().user_version) {
   db.exec('BEGIN')
@@ -36,6 +44,137 @@ const find = db.prepare('SELECT * FROM items WHERE id=?')
 function check(ok,message='Invalid item',status=400){
   if(!ok) throw Object.assign(new Error(message),{status})
 }
+function validateSettings({title,theme}){
+  check(typeof title==='string' && title.trim() && title.length<=80 && !/[\x00-\x1F]/.test(title),'Enter a dashboard title of 1 to 80 characters.')
+  check(theme==='light' || theme==='dark','Choose a light or dark theme.')
+  return {title:title.trim(),theme}
+}
+async function readJSON(req,limit=500000){
+  check(req.headers['content-type']?.split(';')[0]==='application/json','Expected JSON',415)
+  let body=''
+  req.setEncoding('utf8')
+  for await(const part of req){
+    body+=part
+    check(body.length<limit,'Request too large',413)
+  }
+  return JSON.parse(body) || {}
+}
+function validateFields({name,url,image,imageSource},suggestion=false){
+  check(typeof name==='string' && (suggestion || name.trim()) && name.length<=100,'Enter a name')
+  check(url===null || (typeof url==='string' && url.length<=4096 && /^https?:\/\//i.test(url) && URL.canParse(url)),'Enter a valid HTTP or HTTPS address')
+  const isIcon=!suggestion && typeof image==='string' && image.startsWith('/icons/') && image.endsWith('.svg') && files.has(image.slice(7,-4))
+  check(image===null || isIcon || (typeof image==='string' && /^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/]+=*$/.test(image)),'Invalid image')
+  check(imageSource===null || (isIcon && imageSource==='library') || (!suggestion && imageSources.includes(imageSource) && image?.startsWith('data:image/webp;base64,')),'Invalid image source')
+}
+
+const importLimit=128*1024*1024
+const instance=randomUUID()
+const settingsSchema=db.prepare("SELECT sql FROM sqlite_schema WHERE name='settings'").get().sql
+const schema=db.prepare("SELECT sql FROM sqlite_schema WHERE name='items'").get().sql
+
+// Only read ordinary dashboard tables. Never execute uploaded SQL or replace the live file.
+function inspectBackup(path){
+  let source
+  try{
+    source=new DatabaseSync(path,{readOnly:true})
+    source.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON')
+    const tables=source.prepare("SELECT type,name,sql FROM sqlite_schema WHERE name!='sqlite_sequence'").all()
+    const legacy=schema.replace(', imageSource TEXT','')
+    const items=tables.find(t=>t.name==='items' && t.type==='table')
+    const settings=tables.find(t=>t.name==='settings' && t.type==='table')
+    check(source.prepare('PRAGMA user_version').get().user_version===1 &&
+      tables.length===(settings?2:1) && (!settings || settings.sql===settingsSchema) &&
+      [schema,legacy].includes(items?.sql),'Choose a TZLab Dash SQLite backup.')
+    check(source.prepare('PRAGMA quick_check(1)').get().quick_check==='ok','The backup is damaged.')
+    let appearance=null
+    if(settings){
+      const saved=source.prepare('SELECT id,title,theme FROM settings LIMIT 2').all()
+      check(saved.length===1 && saved[0].id===1,'Invalid dashboard settings.')
+      appearance=validateSettings(saved[0])
+    }
+    const rows=source.prepare('SELECT * FROM items ORDER BY id').all()
+    const folders=new Set()
+    for(const row of rows){
+      if(items.sql===legacy) row.imageSource=null
+      check(Number.isSafeInteger(row.id) && row.id>0 && row.id<Number.MAX_SAFE_INTEGER,'Invalid item ID.')
+      // Dashboard folders are always created before their children.
+      check(row.parent===null || folders.has(row.parent),'Invalid folder structure.')
+      check(row.image===null || row.image.length<500000,'Image too large.')
+      validateFields(row)
+      if(row.url===null) folders.add(row.id)
+    }
+    return {rows,appearance,counts:{folders:folders.size,links:rows.length-folders.size}}
+  }catch(error){
+    if(error.status) throw error
+    check(false,'Cannot read this file. Choose a valid TZLab Dash SQLite backup.')
+  }finally{source?.close()}
+}
+
+function restoreDatabase(rows,appearance){
+  const restore=db.prepare('INSERT INTO items(id,name,url,parent,image,imageSource) VALUES (?,?,?,?,?,?)')
+  db.exec('BEGIN IMMEDIATE')
+  try{
+    db.exec('DELETE FROM items')
+    for(const {id,name,url,parent,image,imageSource} of rows){
+      restore.run(id,name,url,parent,image,imageSource)
+    }
+    if(appearance) saveSettings.run(appearance.title,appearance.theme)
+    db.exec('COMMIT')
+  }catch(error){
+    db.exec('ROLLBACK')
+    throw error
+  }
+}
+
+async function databaseRequest(action,req,res,json){
+  const exporting=action==='export'
+  check(req.method===(exporting?'GET':'POST'),'Method not allowed',405)
+  const dir=await mkdtemp(join(tmpdir(),'tzlab-dash-'))
+  const path=join(dir,'backup.sqlite')
+  try{
+    if(exporting){
+      db.prepare('VACUUM INTO ?').run(path)
+      const stamp=new Date().toISOString().slice(0,19).replaceAll(':','-')
+      res.writeHead(200,{
+        'Content-Type':'application/vnd.sqlite3',
+        'Content-Disposition':'attachment; filename="tzlab-dash-'+stamp+'.sqlite"',
+        'Content-Length':(await stat(path)).size,
+        'Cache-Control':'no-store',
+        'X-Content-Type-Options':'nosniff'
+      })
+      return await pipeline(createReadStream(path),res)
+    }
+
+    check(req.headers['content-type']==='application/octet-stream','Expected a SQLite file.',415)
+    check(Number(req.headers['content-length']||0)<=importLimit,'Backup exceeds 128 MiB.',413)
+    const hash=createHash('sha256').update(instance)
+    const file=await open(path,'wx',0o600)
+    let size=0
+    try{
+      for await(const chunk of req){
+        size+=chunk.length
+        check(size<=importLimit,'Backup exceeds 128 MiB.',413)
+        hash.update(chunk)
+        await file.writeFile(chunk)
+      }
+    }finally{await file.close()}
+    check(size>0,'The backup file is empty.')
+    // Bind confirmation to both the reviewed bytes and the current dashboard.
+    const revision=db.prepare('SELECT total_changes() AS changes, data_version FROM pragma_data_version').get()
+    const token=hash.update(JSON.stringify(revision)).digest('hex')
+    if(action==='import'){
+      check(req.headers['x-backup-token']===token,'The dashboard or file changed. Choose the backup again to review it.',409)
+    }
+    const {rows,appearance,counts}=inspectBackup(path)
+    if(action==='preview'){
+      const current=db.prepare('SELECT count(url) AS links, count(*)-count(url) AS folders FROM items').get()
+      return json({...counts,appearance,current,token})
+    }
+    restoreDatabase(rows,appearance)
+    return json({...counts,appearance:readSettings.get()})
+  }finally{await rm(dir,{recursive:true,force:true})}
+}
+
 export const server = createServer(async (req,res)=>{
   // A request still active at server.close() can become idle after the initial sweep.
   res.once('finish',()=>{
@@ -51,6 +190,18 @@ export const server = createServer(async (req,res)=>{
     const {host,origin} = req.headers
     const viaIngress = dashboardOrigin && host === dashboardOrigin.host
     check(viaIngress || /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host),'Invalid host',403)
+    const database=path.match(/^\/api\/database\/(export|preview|import)$/)
+    if(database || req.method!=='GET'){
+      check(!origin || origin === (viaIngress ? dashboardOrigin.origin : 'http://'+host),'Invalid origin',403)
+    }
+    if(database) return await databaseRequest(database[1],req,res,json)
+    if(path==='/api/settings'){
+      if(req.method==='GET') return json(readSettings.get())
+      check(req.method==='PUT','Method not allowed',405)
+      const {title,theme}=validateSettings(await readJSON(req,2048))
+      saveSettings.run(title,theme)
+      return json({title,theme})
+    }
     if(path==='/api/icons' && req.method==='GET') return json(iconCatalog)
     const icon=path.match(/^\/icons\/([a-z0-9_-]+)\.svg$/)?.[1]
     if(files.has(icon)){
@@ -69,6 +220,12 @@ export const server = createServer(async (req,res)=>{
       const file = path==='/'?'/index.html':path
       check(/^\/(?:favicon\.svg|hills\.svg|index\.html|style\.css|app\.js|sites\.js)$/.test(file),'Not found',404)
       const data = await readFile(new URL('./public'+file,import.meta.url))
+      if(file==='/index.html'){
+        const {title,theme}=validateSettings(readSettings.get())
+        const escaped=title.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+        res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'})
+        return res.end(data.toString().replace('data-theme="light"','data-theme="'+theme+'"').replaceAll('{{title}}',()=>escaped))
+      }
       res.writeHead(200,{'Content-Type':types[file.split('.').pop()]})
       return res.end(data)
     }
@@ -78,25 +235,13 @@ export const server = createServer(async (req,res)=>{
       for(const item of items) item.matchedImage=matchedImage(item)
       return json(items)
     }
-    check(!origin || origin === (viaIngress ? dashboardOrigin.origin : 'http://'+host),'Invalid origin',403)
     if(req.method==='DELETE' && id){
       check(db.prepare('DELETE FROM items WHERE id=?').run(id).changes,'Item missing',404)
       return json({deleted:id})
     }
     check(id ? req.method==='PUT' : req.method==='POST' && !route[1],'Method not allowed',405)
-    check(req.headers['content-type']?.split(';')[0]==='application/json','Expected JSON',415)
-    let body=''
-    req.setEncoding('utf8')
-    for await(const part of req){
-      body+=part
-      check(body.length<500000,'Image too large',413)
-    }
-    const {name="",url=null,parent=null,image=null,imageSource=null,kind="link"}=JSON.parse(body) || {}
-    check(typeof name==='string' && (suggestion || name.trim()) && name.length<=100,'Enter a name')
-    check(url===null || (typeof url==='string' && url.length<=4096 && /^https?:\/\//i.test(url) && URL.canParse(url)),'Enter a valid HTTP or HTTPS address')
-    const isIcon=!suggestion && typeof image==='string' && image.startsWith('/icons/') && image.endsWith('.svg') && files.has(image.slice(7,-4))
-    check(image===null || isIcon || (typeof image==='string' && /^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/]+=*$/.test(image)),'Invalid image')
-    check(imageSource===null || (isIcon && imageSource==='library') || (!suggestion && imageSources.includes(imageSource) && image?.startsWith('data:image/webp;base64,')),'Invalid image source')
+    const {name="",url=null,parent=null,image=null,imageSource=null,kind="link"}=await readJSON(req)
+    validateFields({name,url,image,imageSource},suggestion)
     if(suggestion){
       check(kind==='link' || (kind==='folder' && !url),'Invalid suggestion kind')
       check(name.trim()||url||image,'Enter a website or name')
@@ -111,7 +256,7 @@ export const server = createServer(async (req,res)=>{
     }
     return json(find.get(insert.run(name.trim(),url,parent,image,imageSource).lastInsertRowid),201)
   }catch(error){
-    if(shutdown.signal.aborted && error.code==='ECONNRESET') return
+    if(res.headersSent || res.destroyed || (shutdown.signal.aborted && error.code==='ECONNRESET')) return
     const status=error.status || (error instanceof SyntaxError?400:error.code==='ENOENT'?404:500)
     if(path==='/api/suggest') logMatching('suggestion.rejected',{httpStatus:status})
     else if(status===500) console.error(error)

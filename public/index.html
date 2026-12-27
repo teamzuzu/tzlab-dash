@@ -1,13 +1,76 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TZLab Dash</title>
+<html lang="en" data-theme="light"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{title}}</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg">
 <link rel="stylesheet" href="/style.css">
 <body>
-<header><a href="/" class="brand"><svg width="30" height="30" viewBox="0 0 30 30" fill="currentColor"><rect x="1" y="1" width="12" height="12" rx="3"/><rect x="17" y="1" width="12" height="12" rx="3"/><rect x="1" y="17" width="12" height="12" rx="3"/><circle cx="23" cy="23" r="6"/></svg>TZLab Dash</a>
+<header><a href="/" class="brand"><svg width="30" height="30" viewBox="0 0 30 30" fill="currentColor"><rect x="1" y="1" width="12" height="12" rx="3"/><rect x="17" y="1" width="12" height="12" rx="3"/><rect x="1" y="17" width="12" height="12" rx="3"/><circle cx="23" cy="23" r="6"/></svg><span id="brand-title">{{title}}</span></a>
 <label class="search"><svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/></svg><input id="search" type="search" placeholder="Search bookmarks" aria-label="Search bookmarks"></label>
-<button id="add"><b>＋</b> Add</button></header>
+<div class="header-actions">
+  <button id="add"><b>＋</b> Add</button>
+  <button id="settings" aria-label="Settings" title="Settings" aria-haspopup="dialog">
+    <svg width="22" height="22" viewBox="-2 0 28 28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M10 2h4l.7 2.4 2 .9 2.2-1.2 2.9 3-1.2 2.2.8 2 2.3.7v4l-2.3.7-.8 2 1.2 2.2-2.9 3-2.2-1.2-2 .9L14 26h-4l-.7-2.4-2-.9-2.2 1.2-2.9-3 1.2-2.2-.8-2L.3 16v-4l2.3-.7.8-2-1.2-2.2 2.9-3 2.2 1.2 2-.9Z"/><circle cx="12" cy="14" r="4"/></svg>
+  </button>
+</div></header>
 <main><nav></nav><div id="grid"></div><p role="alert" id="message"></p></main>
+<dialog id="settings-panel" aria-labelledby="settings-title">
+  <div class="row"><h2 id="settings-title">Settings</h2><button id="settings-close" aria-label="Close settings">×</button></div>
+  <div class="settings-switch" role="group" aria-label="Settings section">
+    <button id="show-appearance" aria-pressed="true" aria-controls="appearance">Appearance</button>
+    <button id="show-database" aria-pressed="false" aria-controls="database">Database</button>
+  </div>
+  <form id="appearance">
+    <label for="dashboard-title">Dashboard title</label>
+    <input id="dashboard-title" required maxlength="80" placeholder="TZLab Dash">
+    <fieldset>
+      <legend>Theme</legend>
+      <div class="theme-options">
+        <label>
+          <input type="radio" name="theme" value="light">
+          <span class="theme-preview" aria-hidden="true"></span>
+          Light
+        </label>
+        <label>
+          <input type="radio" name="theme" value="dark">
+          <span class="theme-preview night" aria-hidden="true"></span>
+          Dark
+        </label>
+      </div>
+    </fieldset>
+    <p>Changes apply to everyone using this dashboard.</p>
+    <p id="appearance-error" role="alert"></p>
+    <div class="row"><button id="cancel-appearance" type="button">Cancel</button><button id="save-appearance">Save changes</button></div>
+  </form>
+  <section id="database" aria-labelledby="database-title" hidden>
+    <div class="database-summary">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg>
+      <div><h3 id="database-title">Database</h3><span id="database-count"></span></div>
+    </div>
+    <h4>Export database</h4>
+    <p>Download a SQLite backup with your links, folders, images and appearance settings.</p>
+    <button id="export-backup">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M3 15v5h18v-5"/></svg>
+      Download backup
+    </button>
+    <hr>
+    <h4>Import database</h4>
+    <div id="backup-picker">
+      <p>Choose a TZLab Dash backup to review before replacing this dashboard. Maximum size 128 MiB.</p>
+      <input id="backup-file" type="file" accept=".sqlite,.sqlite3,.db" hidden>
+      <button id="choose-backup">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M3 15v5h18v-5"/></svg>
+        Choose backup
+      </button>
+    </div>
+    <div id="backup-review" hidden>
+      <strong id="backup-name"></strong>
+      <p id="backup-count"></p>
+      <p id="backup-warning"></p>
+      <div class="row"><button id="cancel-restore">Cancel</button><button id="restore">Replace dashboard</button></div>
+    </div>
+    <p role="status" id="backup-status"></p>
+  </section>
+</dialog>
 <dialog id="editor"><form>
 <div class="row"><h2></h2><button type="button" id="close" aria-label="Close">×</button></div>
 <div id="tabs"><button type="button" id="link">Link</button><button type="button" id="folder">Folder</button></div>

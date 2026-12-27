@@ -167,8 +167,8 @@ body,.theme-preview{background-image:linear-gradient(#83ccf8,#d5edff 53%,#ffe2bf
 [data-theme=dark] :is(.edit,#settings):hover{background:#345170}
 [data-theme=dark] .face{box-shadow:0 5px 18px #0003}
 [data-theme=dark] .plus{background:#17294288;border-color:#92b7dcaa;color:#c5e2ff}
-[data-theme=dark] :is(#add,#save,#save-appearance,#browse,#export-backup){background:#a5d4ff;color:#09203a}
-[data-theme=dark] :is(#add,#save,#save-appearance,#browse,#export-backup):hover{background:#c4e3ff}
+[data-theme=dark] :is(#add,#save,#save-appearance,#browse,#export-backup){background:#37669a;color:white}
+[data-theme=dark] :is(#add,#save,#save-appearance,#browse,#export-backup):hover{background:#4274aa}
 [data-theme=dark] :is(#tabs,.settings-switch){background:#0e1c30}
 [data-theme=dark] :is(.active,.settings-switch [aria-pressed=true]){background:#314966}
 [data-theme=dark] :is(#suggest,#bookmarklet,.database-summary){background:var(--raised);color:var(--accent)}

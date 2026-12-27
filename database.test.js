@@ -174,3 +174,28 @@ test('restoring a database includes appearance and older backups retain current 
   assert.equal((await restore(data,current.token)).status,200)
   assert.deepEqual(await getSettings(),original)
 })
+
+test('bookmarks move to newer nested folders and Home without changing identity or artwork',async()=>{
+  const link=await add({name:'Radio',url:'https://radio.example/',image:'/icons/topic-music.svg',imageSource:'library'})
+  const folder=await add({name:'Media'})
+  const nested=await add({name:'Music',parent:folder.id})
+  const update=(item,changes)=>fetch(base+'items/'+item.id,{
+    method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...item,...changes})
+  })
+  const moved={...link,parent:nested.id}
+  assert.deepEqual(await (await update(link,{parent:nested.id})).json(),moved)
+  assert.deepEqual(await (await update(link,{parent:undefined})).json(),moved)
+  for(const parent of [link.id,nested.id+100,'invalid']){
+    assert.equal((await update(link,{parent})).status,400)
+  }
+  assert.equal((await update(folder,{parent:nested.id})).status,400)
+  assert.equal((await update(link,{url:null})).status,400)
+  const data=await backup()
+  const {token}=await preview(data)
+  assert.equal((await restore(data,token)).status,200)
+  assert.deepEqual((await items()).filter(item=>item.id===link.id),[moved])
+  assert.deepEqual(await (await update(link,{parent:folder.id})).json(),{...link,parent:folder.id})
+  assert.deepEqual(await (await update(link,{parent:null})).json(),link)
+  await fetch(base+'items/'+folder.id,{method:'DELETE'})
+  assert.deepEqual((await items()).filter(item=>item.id===link.id),[link])
+})

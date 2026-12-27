@@ -64,6 +64,8 @@ Visit http://127.0.0.1:3000. The server defaults to `HOST=127.0.0.1`, `PORT=3000
 
 Use Add to create links or folders. Open a folder to add items inside it. The dots on a tile open editing and deletion. Deleting a folder removes its descendants.
 
+To move a bookmark, click the dots on its tile, choose a destination under **Save in**, then click **Save**. Select **Home** to move it out of a folder. Nested folders show their full path. The dashboard opens the destination after the move.
+
 Choose **Browse icons** when adding or editing a link or folder. Browse the built-in SVGs by page, filter by collection (Dashboard, Simple Icons or Lucide), or search by name, filename or keyword. For example, try `media` for video icons or `sonar` for Sonarr. Select an icon to preview it in the editor, then click **Save**. Browsing and saving a manual choice work without AI, and automatic matching won't replace it. **Upload image** lets you use your own artwork instead.
 
 ### Change the title and theme
@@ -171,7 +173,7 @@ Logs include matched icon identifiers and categories. They omit API keys, bookma
 - GET /api/icons lists the built-in SVGs with `slug`, `name`, `collection` and optional `keywords`. Fetch an SVG at `/icons/{slug}.svg`. To keep a manual selection, include both `image` and `imageSource` when creating or editing an item, for example `{"name":"Media","image":"/icons/local-video.svg","imageSource":"library"}`.
 - GET /api/items lists the dashboard. An optional `matchedImage` path lets older bookmarks display matching artwork without changing their saved image.
 - POST /api/items creates an item. Example body `{"name":"Python","url":"https://python.org","parent":null,"image":"/icons/python.svg"}`. Null or omitted URL creates a folder. Parent is a folder ID or null. Images can also be PNG, JPEG or WebP data URLs. Request bodies must be under 500,000 characters.
-- PUT /api/items/:id replaces the fields while preserving type and parent. Include the parent, image and any imageSource to retain them.
+- PUT /api/items/:id updates an item without changing its type. To move a bookmark, set `parent` to a folder ID or `null` for Home. Omit `parent` to keep the current location. Folders cannot be moved. Include the name, URL, image and any imageSource to retain them.
 - DELETE /api/items/:id removes the item and any descendants.
 - GET /api/suggest reports the active provider (`gemini`, `openai` or `local`) without exposing credentials.
 - POST /api/suggest accepts `kind` (`link` by default, or `folder` without a URL), optional name, URL (field `url`) and raster data URL (field `image`). Returns name, icon slug, status (`ai`, `offline` or `unavailable`) and the provider if an AI request was attempted. For an online match, store the returned `image` data URL and `imageSource` (`dashboard-icons` or `google-favicon`) together on the item. The optional `alternative` contains another such pair. Otherwise use `/icons/{slug}.svg` or keep the uploaded image.

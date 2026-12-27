@@ -92,12 +92,12 @@ function inspectBackup(path){
       check(saved.length===1 && saved[0].id===1,'Invalid dashboard settings.')
       appearance=validateSettings(saved[0])
     }
-    const rows=source.prepare('SELECT * FROM items ORDER BY id').all()
+    // A link may have been moved into a newer folder. Restore folders first.
+    const rows=source.prepare('SELECT * FROM items ORDER BY url IS NOT NULL, id').all()
     const folders=new Set()
     for(const row of rows){
       if(items.sql===legacy) row.imageSource=null
       check(Number.isSafeInteger(row.id) && row.id>0 && row.id<Number.MAX_SAFE_INTEGER,'Invalid item ID.')
-      // Dashboard folders are always created before their children.
       check(row.parent===null || folders.has(row.parent),'Invalid folder structure.')
       check(row.image===null || row.image.length<500000,'Image too large.')
       validateFields(row)
@@ -240,7 +240,9 @@ export const server = createServer(async (req,res)=>{
       return json({deleted:id})
     }
     check(id ? req.method==='PUT' : req.method==='POST' && !route[1],'Method not allowed',405)
-    const {name="",url=null,parent=null,image=null,imageSource=null,kind="link"}=await readJSON(req)
+    const body=await readJSON(req)
+    const item=id?find.get(id):null
+    const {name="",url=null,parent=item?.parent ?? null,image=null,imageSource=null,kind="link"}=body
     validateFields({name,url,image,imageSource},suggestion)
     if(suggestion){
       check(kind==='link' || (kind==='folder' && !url),'Invalid suggestion kind')
@@ -249,9 +251,10 @@ export const server = createServer(async (req,res)=>{
     }
     check(parent===null || (Number.isSafeInteger(parent) && find.get(parent)?.url===null),'Folder missing')
     if(id){
-      const item=find.get(id)
-      check(item && item.parent===parent && Boolean(item.url)===Boolean(url),'Cannot change parent or type')
-      db.prepare('UPDATE items SET name=?,url=?,image=?,imageSource=? WHERE id=?').run(name.trim(),url,image,imageSource,id)
+      check(item,'Item missing',404)
+      check(Boolean(item.url)===Boolean(url),'Cannot change item type')
+      check(item.url || item.parent===parent,'Cannot move folders')
+      db.prepare('UPDATE items SET name=?,url=?,parent=?,image=?,imageSource=? WHERE id=?').run(name.trim(),url,parent,image,imageSource,id)
       return json(find.get(id))
     }
     return json(find.get(insert.run(name.trim(),url,parent,image,imageSource).lastInsertRowid),201)

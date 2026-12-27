@@ -127,7 +127,8 @@ function setType(value){
   $('#folder').classList.toggle('active',folder)
   $('#link').classList.toggle('active',!folder)
   $('#address').hidden=folder
-  $('#destination').hidden=$('#chrome').hidden=folder || !!editing
+  $('#destination').hidden=folder
+  $('#chrome').hidden=folder || !!editing
   $('#editor h2').textContent=(editing?'Edit ':'Add ')+(folder?'folder':'link')
 }
 function folderPath(item){
@@ -148,10 +149,10 @@ function openForm(item){
   editing=item
   $('#editor form').reset()
   $('#chrome').open=false
-  if(!editing){
+  if(!item || item.url){
     const folders=items.filter(i=>!i.url).map(i=>new Option(folderPath(i),i.id))
     $('#parent').replaceChildren(new Option('Home',''),...folders)
-    $('#parent').value=current() || ''
+    $('#parent').value=(item?item.parent:current()) ?? ''
   }
   $('#tabs').hidden=!!item
   $('#remove').hidden=!item
@@ -245,13 +246,17 @@ $('#editor form').onsubmit=async e=>{
   }
   $('#save').disabled=true
   try{
-    const parent=editing?editing.parent:folder?current():Number($('#parent').value)||null
+    const originalParent=editing?editing.parent:current()
+    const parent=folder?originalParent:Number($('#parent').value)||null
+    // A display-only match shouldn't replace the stored artwork during a move.
+    const keepImage=editing?.matchedImage && image===editing.matchedImage && !imageSource &&
+      title.value===editing.name && address()===editing.url
     await api(editing?'items/'+editing.id:'items',editing?'PUT':'POST',{
-      name:title.value,url:address(),parent,image,imageSource
+      name:title.value,url:address(),parent,image:keepImage?editing.image:image,imageSource
     })
     dialog.close()
     search.value=''
-    if(!editing && parent!==current()) location.hash=parent || ''
+    if(parent!==originalParent) location.hash=parent || ''
     await refresh()
   }catch(e){$('#error').textContent=e.message}
   finally{$('#save').disabled=false}

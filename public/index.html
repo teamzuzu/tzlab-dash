@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en" data-theme="light" style="--columns:{{tilesPerRow}}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{title}}</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg">
 <link rel="stylesheet" href="/style.css">
@@ -28,6 +28,9 @@
   <form id="appearance">
     <label for="dashboard-title">Dashboard title</label>
     <input id="dashboard-title" required maxlength="80" placeholder="TZLab Dash">
+    <label for="tiles-per-row">Maximum tiles per row</label>
+    <input id="tiles-per-row" name="tilesPerRow" type="number" required min="2" max="12" aria-describedby="tiles-help">
+    <p id="tiles-help">Choose 2 to 12. Smaller screens show fewer tiles automatically.</p>
     <fieldset>
       <legend>Theme</legend>
       <div class="theme-options">

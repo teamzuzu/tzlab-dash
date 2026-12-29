@@ -136,18 +136,21 @@ async function getSettings(){
 }
 
 test('dashboard title and theme are shared, validated and safely rendered at page load',async()=>{
-  const defaults={title:'TZLab Dash',theme:'light'}
+  const defaults={title:'TZLab Dash',theme:'light',tilesPerRow:5}
   assert.deepEqual(await getSettings(),defaults)
-  for(const invalid of [{title:''},{title:'   '},{title:'a'.repeat(81)},{title:12},{theme:'unknown'}]){
+  for(const invalid of [{title:''},{title:'   '},{title:'a'.repeat(81)},{title:12},{theme:'unknown'},{tilesPerRow:1},{tilesPerRow:13},{tilesPerRow:3.5},{tilesPerRow:'8'}]){
     assert.equal((await updateSettings({...defaults,...invalid})).status,400)
   }
-  const custom={title:'Music & </title><script> $& 🎵',theme:'dark'}
+  const custom={title:'Music & </title><script> $& 🎵',theme:'dark',tilesPerRow:8}
   assert.equal((await updateSettings(custom,{Origin:'https://outside.test'})).status,403)
   assert.deepEqual(await getSettings(),defaults)
   assert.equal((await updateSettings({...custom,title:' '+custom.title+' '})).status,200)
   assert.deepEqual(await getSettings(),custom)
+  await updateSettings({title:custom.title,theme:custom.theme})
+  assert.deepEqual(await getSettings(),custom)
   for(const path of ['/','/index.html']){
     const html=await (await fetch(new URL(path,base))).text()
+    assert.match(html,/--columns:8/)
     assert.match(html,/data-theme="dark"/)
     assert.ok(html.includes('<title>Music &amp; &lt;/title&gt;&lt;script&gt; $&amp; 🎵</title>'))
     assert.ok(!html.includes(custom.title))
@@ -159,7 +162,7 @@ test('restoring a database includes appearance and older backups retain current 
   const original=await getSettings()
   const data=await backup()
   const old=changeBackup(data,'DROP TABLE settings')
-  const custom={title:'My home lab',theme:'dark'}
+  const custom={title:'My home lab',theme:'dark',tilesPerRow:8}
   const stale=await preview(data)
   await updateSettings(custom)
   assert.equal((await restore(data,stale.token)).status,409)
@@ -169,6 +172,11 @@ test('restoring a database includes appearance and older backups retain current 
   assert.equal(legacy.appearance,null)
   assert.equal((await restore(old,legacy.token)).status,200)
   assert.deepEqual(await getSettings(),custom)
+  const previous=changeBackup(data,'ALTER TABLE settings DROP COLUMN tilesPerRow')
+  const previousPreview=await preview(previous)
+  assert.deepEqual(previousPreview.appearance,{...original,tilesPerRow:8})
+  assert.equal((await restore(previous,previousPreview.token)).status,200)
+  assert.deepEqual(await getSettings(),previousPreview.appearance)
   const current=await preview(data)
   assert.deepEqual(current.appearance,original)
   assert.equal((await restore(data,current.token)).status,200)

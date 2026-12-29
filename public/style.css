@@ -16,10 +16,16 @@ button:hover{background:#17354e12}
 #add,#save{color:white;background:#153759;border-radius:24px;padding:11px 22px}
 #add:hover,#save:hover{background:#22527c}
 b{font-size:22px;line-height:18px;font-weight:400}
-main{width:min(87%,1120px);margin:clamp(22px,6vh,90px) auto 60px}
+main{width:min(87%,calc(224px * var(--columns)));margin:clamp(22px,6vh,90px) auto 60px}
 nav{gap:10px;font-weight:600;flex-wrap:wrap;margin-bottom:20px}
 nav:empty{display:none}
-#grid{display:grid;grid-template-columns:repeat(5,1fr);gap:28px 22px}
+#grid{
+  display:grid;
+  gap:28px 22px;
+  /* Reserve a share of the row including one gutter per tile. */
+  --share:calc((100% + 22px) / var(--columns) - 22px);
+  grid-template-columns:repeat(auto-fill,minmax(max(145px,var(--share)),1fr));
+}
 article{position:relative;min-width:0}
 article.dragging{opacity:.4}
 article.dragging .edit{visibility:hidden}
@@ -75,8 +81,7 @@ form input{margin-top:6px;font-weight:400}
 #suggest{color:#1258ad;background:#e8f2ff;width:100%;margin:10px 0}
 [hidden]{display:none!important}
 @media(hover:none){.edit{opacity:.8}}
-@media(max-width:900px){#grid{grid-template-columns:repeat(4,1fr)}}
-@media(max-width:690px){header{flex-wrap:wrap;padding:20px 6%}.search{position:static;transform:none;width:100%;order:3}#grid{grid-template-columns:repeat(3,1fr);gap:20px 12px}.caption{font-size:12px}.face{border-radius:11px}main{margin-top:14px}}
+@media(max-width:690px){header{flex-wrap:wrap;padding:20px 6%}.search{position:static;transform:none;width:100%;order:3}#grid{grid-template-columns:repeat(min(3,var(--columns)),1fr);gap:20px 12px}.caption{font-size:12px}.face{border-radius:11px}main{margin-top:14px}}
 @media(max-width:480px){#grid{grid-template-columns:repeat(2,1fr)}}
 
 #tile-preview>img[src^="/icons/local-light-"]{background:#18395d;border-radius:6px}
@@ -153,6 +158,8 @@ form input{margin-top:6px;font-weight:400}
 .settings-switch{display:flex;gap:4px;padding:4px;background:#edf3fa;border-radius:14px;margin:16px 0 20px}
 .settings-switch button{flex:1;padding:9px;font-size:14px}
 .settings-switch [aria-pressed=true]{background:white;box-shadow:0 1px 3px #18305026}
+#tiles-per-row{display:block}
+#appearance label[for=tiles-per-row]{display:block;margin-top:16px}
 #appearance input{margin:0}
 #appearance fieldset{border:0;margin:20px 0 0;padding:0;min-width:0}
 #appearance legend{font-weight:600;font-size:14px;padding:0}

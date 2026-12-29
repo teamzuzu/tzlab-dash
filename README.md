@@ -72,17 +72,19 @@ When adding or editing a link, choose a **Tile background** swatch or use the mu
 
 Choose **Browse icons** when adding or editing a link or folder. Browse the built-in SVGs by page, filter by collection (Dashboard, Simple Icons or Lucide), or search by name, filename or keyword. For example, try `media` for video icons or `sonar` for Sonarr. Select an icon to preview it in the editor, then click **Save**. Browsing and saving a manual choice work without AI, and automatic matching won't replace it. **Upload image** lets you use your own artwork instead.
 
-### Change the title and theme
+### Change the title, theme and tile layout
 
 Open the gear next to **Add** and select **Appearance**. Enter a dashboard title of up to 80 characters and choose **Light** or **Dark** to preview the change. **Save changes** updates the shared dashboard. Other open tabs pick up changes on reload. **Cancel** discards the preview.
 
-The title appears in the dashboard header and browser tab. The defaults are *TZLab Dash* and the light theme. Both settings are stored in SQLite.
+The title appears in the dashboard header and browser tab. The defaults are *TZLab Dash* and the light theme. Appearance settings are stored in SQLite.
+
+Set **Maximum tiles per row** from 2 to 12 (default 5). Choose 8 for eight tiles on a wide monitor. The grid automatically fits fewer on smaller screens, such as four at 800 pixels wide and two on a phone.
 
 ### Export or restore the database
 
-Open **Settings** using the gear next to **Add**. Under **Database**, choose **Download backup** to save a dated `.sqlite` file while the app is running. It includes links, nested folders, saved images, references to built-in icons, the dashboard title and the theme. Keep the file private. It contains the full bookmark URLs and images. API keys and environment settings stay on the server.
+Open **Settings** using the gear next to **Add**. Under **Database**, choose **Download backup** to save a dated `.sqlite` file while the app is running. It includes links, nested folders, saved images, references to built-in icons, the dashboard title, theme and tile limit. Keep the file private. It contains the full bookmark URLs and images. API keys and environment settings stay on the server.
 
-To restore a backup on this dashboard or another TZLab Dash instance, select **Choose backup**. Review the filename and link and folder counts. **Replace dashboard** replaces the entire shared dashboard, including any changes since the backup. Download the current database first if you might want to undo the restore. You can cancel during review. Older backups without appearance settings leave the current title and theme in place.
+To restore a backup on this dashboard or another TZLab Dash instance, select **Choose backup**. Review the filename and link and folder counts. **Replace dashboard** replaces the entire shared dashboard, including any changes since the backup. Download the current database first if you might want to undo the restore. You can cancel during review. Older backups without appearance settings leave the current title and theme in place. Backups without a tile limit retain the current limit.
 
 The server checks the backup and restores the items in one SQLite transaction. If the dashboard changes after review, select the file again. Imports accept TZLab Dash SQLite files up to 128 MiB. Built-in icons referenced by the backup must be available on the destination server. If an Ingress or reverse proxy has a smaller upload limit, increase its limit or use the Kubernetes port-forward described above.
 
@@ -179,8 +181,8 @@ The explorer is served entirely by the app. Download [OpenAPI JSON](http://127.0
 
 ## JSON API
 
-- GET /api/settings returns the shared dashboard title and theme.
-- PUT /api/settings saves both values, for example `{"title":"Home Lab","theme":"dark"}`. The title must contain 1 to 80 characters. The theme must be `light` or `dark`.
+- GET /api/settings returns the shared dashboard title, theme and `tilesPerRow` limit.
+- PUT /api/settings saves appearance settings, for example `{"title":"Home Lab","theme":"dark","tilesPerRow":8}`. Omit `tilesPerRow` to keep the current limit or supply an integer from 2 to 12. The title must contain 1 to 80 characters. The theme must be `light` or `dark`.
 
 - GET /api/icons lists the built-in SVGs with `slug`, `name`, `collection` and optional `keywords`. Fetch an SVG at `/icons/{slug}.svg`. To keep a manual selection, include both `image` and `imageSource` when creating or editing an item, for example `{"name":"Media","image":"/icons/local-video.svg","imageSource":"library"}`.
 - GET /api/items lists the dashboard. Filter by `parent` to get each page in its saved order. An optional `matchedImage` path lets older bookmarks display matching artwork without changing their saved image.

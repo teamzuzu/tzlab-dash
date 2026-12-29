@@ -530,8 +530,10 @@ $('#browse').onclick=async()=>{
 
 const settings=$('#settings-panel'), backupFile=$('#backup-file'), review=$('#backup-review')
 const appearance=$('#appearance'), dashboardTitle=$('#dashboard-title')
-let savedAppearance={title:$('#brand-title').textContent,theme:document.documentElement.dataset.theme}
-function applyAppearance({title,theme}){
+let savedAppearance={title:$('#brand-title').textContent,theme:document.documentElement.dataset.theme,
+  tilesPerRow:Number(document.documentElement.style.getPropertyValue('--columns'))}
+function applyAppearance({title,theme,tilesPerRow}){
+  document.documentElement.style.setProperty('--columns',tilesPerRow)
   document.documentElement.dataset.theme=theme
   document.title=title
   $('#brand-title').textContent=title
@@ -541,11 +543,14 @@ function applyAppearance({title,theme}){
 function resetAppearance(){
   dashboardTitle.value=savedAppearance.title
   appearance.elements.theme.value=savedAppearance.theme
+  appearance.elements.tilesPerRow.value=savedAppearance.tilesPerRow
   $('#appearance-error').textContent=''
   applyAppearance(savedAppearance)
 }
 function previewAppearance(){
-  applyAppearance({title:dashboardTitle.value.trim() || savedAppearance.title,theme:appearance.elements.theme.value})
+  const count=appearance.elements.tilesPerRow
+  applyAppearance({title:dashboardTitle.value.trim() || savedAppearance.title,theme:appearance.elements.theme.value,
+    tilesPerRow:count.validity.valid?count.valueAsNumber:savedAppearance.tilesPerRow})
 }
 function showDatabase(show){
   appearance.hidden=show
@@ -570,7 +575,8 @@ appearance.onsubmit=async e=>{
   e.preventDefault()
   busySettings(true)
   try{
-    savedAppearance=await api('settings','PUT',{title:dashboardTitle.value,theme:appearance.elements.theme.value})
+    savedAppearance=await api('settings','PUT',{title:dashboardTitle.value,theme:appearance.elements.theme.value,
+      tilesPerRow:appearance.elements.tilesPerRow.valueAsNumber})
     applyAppearance(savedAppearance)
     settings.close()
   }catch(e){$('#appearance-error').textContent=e.message}
@@ -652,8 +658,8 @@ backupFile.onchange=async()=>{
     $('#backup-name').textContent=file.name
     $('#backup-count').textContent=counts(preview)
     $('#backup-warning').textContent=preview.appearance
-      ?'This will replace all links, folders, images, the title and theme for everyone.'
-      :'This will replace all links, folders and images. Your current title and theme will stay the same.'
+      ?'This will replace all links, folders, images and appearance settings for everyone.'
+      :'This will replace all links, folders and images. Your current appearance settings will stay the same.'
     backupStatus('')
     review.hidden=false
     review.scrollIntoView({block:'nearest'})

@@ -21,10 +21,14 @@ const columns=db.prepare('PRAGMA table_info(items)').all().map(column=>column.na
 if(!columns.includes('imageSource')) db.exec('ALTER TABLE items ADD COLUMN imageSource TEXT')
 if(!columns.includes('position')) db.exec('ALTER TABLE items ADD COLUMN position INTEGER')
 if(!columns.includes('backgroundColor')) db.exec('ALTER TABLE items ADD COLUMN backgroundColor TEXT')
-db.exec('CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1), title TEXT NOT NULL, theme TEXT NOT NULL)')
-db.exec("INSERT OR IGNORE INTO settings VALUES (1,'TZLab Dash','light')")
-const readSettings=db.prepare('SELECT title,theme FROM settings WHERE id=1')
-const saveSettings=db.prepare('UPDATE settings SET title=?,theme=? WHERE id=1')
+const legacySettingsSchema='CREATE TABLE settings(id INTEGER PRIMARY KEY CHECK(id=1), title TEXT NOT NULL, theme TEXT NOT NULL)'
+if(!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='settings'").get()) db.exec(legacySettingsSchema)
+if(!db.prepare('PRAGMA table_info(settings)').all().some(column=>column.name==='tilesPerRow')){
+  db.exec('ALTER TABLE settings ADD COLUMN tilesPerRow INTEGER NOT NULL DEFAULT 5')
+}
+db.exec("INSERT OR IGNORE INTO settings(id,title,theme) VALUES (1,'TZLab Dash','light')")
+const readSettings=db.prepare('SELECT title,theme,tilesPerRow FROM settings WHERE id=1')
+const saveSettings=db.prepare('UPDATE settings SET title=?,theme=?,tilesPerRow=? WHERE id=1')
 const insert = db.prepare('INSERT INTO items(name,url,parent,image,imageSource,backgroundColor) VALUES (?,?,?,?,?,?)')
 if (!db.prepare('PRAGMA user_version').get().user_version) {
   db.exec('BEGIN')
@@ -69,10 +73,11 @@ function transaction(write){
 function check(ok,message='Invalid item',status=400){
   if(!ok) throw Object.assign(new Error(message),{status})
 }
-function validateSettings({title,theme}){
+function validateSettings({title,theme,tilesPerRow=readSettings.get().tilesPerRow}){
   check(typeof title==='string' && title.trim() && title.length<=80 && !/[\x00-\x1F]/.test(title),'Enter a dashboard title of 1 to 80 characters.')
   check(theme==='light' || theme==='dark','Choose a light or dark theme.')
-  return {title:title.trim(),theme}
+  check(Number.isInteger(tilesPerRow) && tilesPerRow>=2 && tilesPerRow<=12,'Choose between 2 and 12 tiles per row.')
+  return {title:title.trim(),theme,tilesPerRow}
 }
 async function readJSON(req,limit=500000){
   check(req.headers['content-type']?.split(';')[0]==='application/json','Expected JSON',415)
@@ -111,12 +116,12 @@ function inspectBackup(path){
     const items=tables.find(t=>t.name==='items' && t.type==='table')
     const settings=tables.find(t=>t.name==='settings' && t.type==='table')
     check(source.prepare('PRAGMA user_version').get().user_version===1 &&
-      tables.length===(settings?2:1) && (!settings || settings.sql===settingsSchema) &&
+      tables.length===(settings?2:1) && (!settings || settings.sql===settingsSchema || settings.sql===legacySettingsSchema) &&
       [schema,uncoloured,unordered,legacy].includes(items?.sql),'Choose a TZLab Dash SQLite backup.')
     check(source.prepare('PRAGMA quick_check(1)').get().quick_check==='ok','The backup is damaged.')
     let appearance=null
     if(settings){
-      const saved=source.prepare('SELECT id,title,theme FROM settings LIMIT 2').all()
+      const saved=source.prepare('SELECT * FROM settings LIMIT 2').all()
       check(saved.length===1 && saved[0].id===1,'Invalid dashboard settings.')
       appearance=validateSettings(saved[0])
     }
@@ -148,7 +153,7 @@ function restoreDatabase(rows,appearance){
     for(const {id,name,url,parent,image,imageSource,position,backgroundColor} of rows){
       restore.run(id,name,url,parent,image,imageSource,position,backgroundColor)
     }
-    if(appearance) saveSettings.run(appearance.title,appearance.theme)
+    if(appearance) saveSettings.run(appearance.title,appearance.theme,appearance.tilesPerRow)
   })
 }
 
@@ -225,9 +230,9 @@ export const server = createServer(async (req,res)=>{
     if(path==='/api/settings'){
       if(req.method==='GET') return json(readSettings.get())
       check(req.method==='PUT','Method not allowed',405)
-      const {title,theme}=validateSettings(await readJSON(req,2048))
-      saveSettings.run(title,theme)
-      return json({title,theme})
+      const {title,theme,tilesPerRow}=validateSettings(await readJSON(req,2048))
+      saveSettings.run(title,theme,tilesPerRow)
+      return json({title,theme,tilesPerRow})
     }
     if(path==='/api/icons' && req.method==='GET') return json(iconCatalog)
     const icon=path.match(/^\/icons\/([a-z0-9_-]+)\.svg$/)?.[1]
@@ -248,10 +253,10 @@ export const server = createServer(async (req,res)=>{
       check(/^\/(?:favicon\.svg|hills\.svg|index\.html|style\.css|app\.js|sites\.js|docs\.(?:html|css|js))$/.test(file),'Not found',404)
       const data = await readFile(new URL('./public'+file,import.meta.url))
       if(file.endsWith('.html')){
-        const {title,theme}=validateSettings(readSettings.get())
+        const {title,theme,tilesPerRow}=validateSettings(readSettings.get())
         const escaped=title.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
         res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'})
-        return res.end(data.toString().replace('data-theme="light"','data-theme="'+theme+'"').replaceAll('{{title}}',()=>escaped))
+        return res.end(data.toString().replace('data-theme="light"','data-theme="'+theme+'"').replace('{{tilesPerRow}}',tilesPerRow).replaceAll('{{title}}',()=>escaped))
       }
       res.writeHead(200,{'Content-Type':types[file.split('.').pop()]})
       return res.end(data)

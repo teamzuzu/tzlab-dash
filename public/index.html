@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light" style="--columns:{{tilesPerRow}}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en" data-theme="light" data-link-target="{{linkTarget}}" style="--columns:{{tilesPerRow}}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{title}}</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg">
 <link rel="stylesheet" href="/style.css">
@@ -47,6 +47,7 @@
         </label>
       </div>
     </fieldset>
+    <label class="link-option"><input type="checkbox" name="newTab"> Open links in a new tab</label>
     <p>Changes apply to everyone using this dashboard.</p>
     <p id="appearance-error" role="alert"></p>
     <div class="row"><button id="cancel-appearance" type="button">Cancel</button><button id="save-appearance">Save changes</button></div>

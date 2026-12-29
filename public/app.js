@@ -150,6 +150,10 @@ function render(){
   for(const [index,item] of visible.entries()){
     const card=el('article'), a=el('a','tile'), face=el('div','face')
     a.href=item.url||'#'+item.id
+    if(item.url && savedAppearance.linkTarget==='new'){
+      a.target='_blank'
+      a.rel='noopener'
+    }
     if(!item.url) a.onclick=()=>{search.value='';render()}
     artwork(item,face)
     const caption=el('div','caption')
@@ -554,7 +558,7 @@ $('#browse').onclick=async()=>{
 
 const settings=$('#settings-panel'), backupFile=$('#backup-file'), review=$('#backup-review')
 const appearance=$('#appearance'), dashboardTitle=$('#dashboard-title')
-let savedAppearance={title:$('#brand-title').textContent,theme:document.documentElement.dataset.theme,
+let savedAppearance={linkTarget:document.documentElement.dataset.linkTarget,title:$('#brand-title').textContent,theme:document.documentElement.dataset.theme,
   tilesPerRow:Number(document.documentElement.style.getPropertyValue('--columns'))}
 function applyAppearance({title,theme,tilesPerRow}){
   document.documentElement.style.setProperty('--columns',tilesPerRow)
@@ -568,6 +572,7 @@ function resetAppearance(){
   dashboardTitle.value=savedAppearance.title
   appearance.elements.theme.value=savedAppearance.theme
   appearance.elements.tilesPerRow.value=savedAppearance.tilesPerRow
+  appearance.elements.newTab.checked=savedAppearance.linkTarget==='new'
   $('#appearance-error').textContent=''
   applyAppearance(savedAppearance)
 }
@@ -603,7 +608,9 @@ appearance.onsubmit=async e=>{
   busySettings(true)
   try{
     savedAppearance=await api('settings','PUT',{title:dashboardTitle.value,theme:appearance.elements.theme.value,
-      tilesPerRow:appearance.elements.tilesPerRow.valueAsNumber})
+      tilesPerRow:appearance.elements.tilesPerRow.valueAsNumber,
+      linkTarget:appearance.elements.newTab.checked?'new':'same'})
+    render()
     applyAppearance(savedAppearance)
     settings.close()
   }catch(e){$('#appearance-error').textContent=e.message}

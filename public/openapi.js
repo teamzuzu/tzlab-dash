@@ -23,10 +23,11 @@ const sample={name:'Python',url:'https://python.org',parent:null,image:'/icons/l
 const saved={id:23,...sample}
 const appearance=object({
   title:{...string,minLength:1,maxLength:80,description:'Shared dashboard title, up to 80 characters.'},
+  linkTarget:{type:'string',enum:['new','same'],default:'new',description:'Open bookmarks in a new tab or the same tab.'},
   tilesPerRow:{type:'integer',minimum:2,maximum:12,description:'Maximum tiles per row. Smaller screens show fewer.'},
   theme:{...string,enum:['light','dark'],description:'Colour theme for the entire dashboard.'}
 })
-const settings={title:'TZLab Dash',theme:'light',tilesPerRow:5}
+const settings={title:'TZLab Dash',theme:'light',tilesPerRow:5,linkTarget:'new'}
 const totals={links:{type:'integer'},folders:{type:'integer'}}
 const counts={links:20,folders:2}
 const params=[{name:'id',in:'path',required:true,description:'Item ID from GET /api/items.',schema:id}]
@@ -90,9 +91,9 @@ add(icons,'post','/api/suggest','Suggest a name and artwork',
       image:{...string,nullable:true,description:'Optional PNG, JPEG or WebP data URL.'}}},{kind:'link',name:'Python',url:'https://python.org'}),
     errors:writeErrors,confirm:'Matching may send the hostname, name and image to a configured AI provider and use paid quota. Continue?'})
 
-add('Settings','get','/api/settings','Read appearance settings','Returns the shared title, theme and tile limit.',
+add('Settings','get','/api/settings','Read appearance settings','Returns the shared title, theme, tile limit and link target.',
   response('Current settings.',appearance,settings))
-add('Settings','put','/api/settings','Update appearance settings','Title and theme are required. Omit tilesPerRow to keep its current value. Reload the dashboard to see the changes.',
+add('Settings','put','/api/settings','Update appearance settings','Title and theme are required. Omit tilesPerRow or linkTarget to keep its current value. Reload the dashboard to see the changes.',
   response('Saved settings.',appearance,settings),{requestBody:body({...appearance,required:['title','theme']},settings),errors:writeErrors,
     confirm:'Change appearance settings for everyone using this dashboard?'})
 

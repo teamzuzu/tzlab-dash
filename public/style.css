@@ -168,7 +168,8 @@ form input{margin-top:6px;font-weight:400}
 .theme-options{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .theme-options label{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:10px 7px;margin-top:8px;cursor:pointer;border-radius:13px;padding:6px 6px 11px;border:1px solid #cad6e2}
 .theme-options label:has(:checked){border-color:#3984cf;box-shadow:0 0 0 1px #3984cf}
-.theme-options input{width:16px;height:16px;accent-color:#246bb5;justify-self:start}
+.link-option{display:flex;align-items:center;gap:8px;margin-top:18px}
+.link-option input,.theme-options input{width:16px;height:16px;accent-color:#246bb5;justify-self:start}
 #appearance .theme-options input{margin-left:6px}
 .theme-preview{position:relative;grid-column:1/-1;grid-row:1;border-radius:8px;height:90px;overflow:hidden}
 .theme-preview::before{content:"";position:absolute;inset:0;background:url(/hills.svg) center bottom/100% 62% no-repeat}

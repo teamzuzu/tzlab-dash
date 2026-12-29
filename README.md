@@ -88,13 +88,16 @@ To restore a backup on this dashboard or another TZLab Dash instance, select **C
 
 The server checks the backup and restores the items in one SQLite transaction. If the dashboard changes after review, select the file again. Imports accept TZLab Dash SQLite files up to 128 MiB. Built-in icons referenced by the backup must be available on the destination server. If an Ingress or reverse proxy has a smaller upload limit, increase its limit or use the Kubernetes port-forward described above.
 
-### Save a page from Chrome
+### Save a page from your browser
 
-1. Open the dashboard at the address you normally use. Click **Add**, then expand **Save from Chrome** at the bottom of the link form.
-2. Drag **Save to TZLab** to Chrome's bookmarks bar. To show the bar, press Cmd+Shift+B on macOS or Ctrl+Shift+B on Windows and Linux.
-3. On a website, click **Save to TZLab**. A new dashboard tab opens with the page title and URL filled in. Review the address (including any private query parameters), choose a folder under **Save in** and optionally pick an icon. Click **Save** to add the link.
+Open **Settings → Browser integration** at your usual dashboard address. The browser picker suggests a setup automatically. You can switch it to see instructions for another device.
 
-This shortcut is a bookmarklet. It uses the dashboard address where you installed it, so reinstall it if that address changes. It opens a draft without making a suggestion or writing a bookmark. The usual matching rules apply when you save. Chrome's internal pages and some sites that block scripts or new tabs may prevent the shortcut from opening.
+- **Chrome / Edge** — drag **Save to TZLab** to the bookmarks or favourites bar.
+- **Safari on Mac** — choose **View → Show Favourites Bar** and drag the bookmarklet there.
+- **Firefox** — right-click the toolbar, choose **Bookmarks Toolbar → Always Show** and drag the bookmarklet there.
+- **Safari on iPhone or iPad** — follow the in-app steps to build an Apple Shortcut manually. The template uses the current dashboard address, which must be reachable on your device. A Mac’s localhost address will not work on another device. Use an existing trusted connection and keep the unauthenticated dashboard private.
+
+Click the bookmarklet on a website or choose the shortcut from Safari’s Share Sheet. Review the title and URL (including any private query parameters), choose a folder under **Save in** and click **Save**. Opening a draft does not run suggestions or save anything. Browser internal pages and sites that block scripts or new tabs can prevent bookmarklets from working. If the dashboard address changes, reinstall the bookmarklet or update the shortcut template.
 
 ## Matching
 

@@ -23,6 +23,7 @@
   </div>
   <div class="settings-switch" role="group" aria-label="Settings section">
     <button id="show-appearance" aria-pressed="true" aria-controls="appearance">Appearance</button>
+    <button aria-pressed="false" aria-controls="browser-integration">Browser integration</button>
     <button id="show-database" aria-pressed="false" aria-controls="database">Database</button>
   </div>
   <form id="appearance">
@@ -50,6 +51,34 @@
     <p id="appearance-error" role="alert"></p>
     <div class="row"><button id="cancel-appearance" type="button">Cancel</button><button id="save-appearance">Save changes</button></div>
   </form>
+  <section id="browser-integration" hidden>
+    <label for="browser-choice">Browser</label>
+    <select id="browser-choice">
+      <option value="chromium">Chrome / Edge</option>
+      <option value="safari">Safari (Mac)</option>
+      <option value="ios">Safari (iPhone &amp; iPad)</option>
+      <option value="firefox">Firefox</option>
+    </select>
+    <div id="desktop-setup">
+      <p id="toolbar-help"></p>
+      <a id="bookmarklet">Save to TZLab</a>
+      <p>Click the shortcut on a website to open a draft with the page title and address filled in. Review the details and click Save.</p>
+    </div>
+    <div id="ios-setup" hidden>
+      <h3>Set up an Apple Shortcut</h3>
+      <p id="local-warning" hidden>This address only works on this device. Open the dashboard at an address your iPhone or iPad can reach before copying the template.</p>
+      <ol>
+        <li>In Shortcuts, create a shortcut named <strong id="shortcut-name"></strong>. In Details, enable <strong>Show in Share Sheet</strong>. Set the input type to <strong>Safari Web Pages</strong> only.</li>
+        <li>Add <strong>Get Details of Safari Web Page</strong>. Get <strong>Page URL</strong> from <strong>Shortcut Input</strong>. Add <strong>URL Encode</strong> and rename its output <strong>EncodedURL</strong>.</li>
+        <li>Repeat both actions for <strong>Name</strong>, using the original <strong>Shortcut Input</strong>. Rename the encoded output <strong>EncodedTitle</strong>.</li>
+        <li>Add <strong>Text</strong> and paste this template. Replace each bracketed placeholder, including the brackets, with the matching variable using <strong>Select Variable</strong>.
+          <code id="shortcut-template"></code>
+        </li>
+        <li>Add <strong>Open URLs</strong> with the Text output and save the shortcut.</li>
+      </ol>
+      <p>In Safari, tap Share and choose your shortcut. Review the draft and tap Save.</p>
+    </div>
+  </section>
   <section id="database" aria-labelledby="database-title" hidden>
     <div class="database-summary">
       <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg>
@@ -104,11 +133,6 @@
 <div class="row"><div id="tile-preview" hidden></div><button type="button" id="alternate" hidden><img alt="">Use alternative</button><button type="button" id="clear" hidden>Clear image</button></div>
 <button type="button" id="suggest">✦ Find logo and suggest name</button><small id="hint"></small><p id="error" role="alert"></p>
 <div class="row"><button type="button" id="remove">Delete</button><button id="save">Save</button></div>
-<details id="chrome">
-  <summary>Save from Chrome</summary>
-  <p>Drag this button to Chrome’s bookmarks bar. Click it on a website to open this form with the page title and address filled in.</p>
-  <a id="bookmarklet">Save to TZLab</a>
-</details>
 </form></dialog>
 <dialog id="library" aria-labelledby="library-title">
   <div class="row"><h2 id="library-title">Browse icons</h2><button id="dismiss" aria-label="Close icon browser">×</button></div>

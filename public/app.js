@@ -250,7 +250,6 @@ function setType(value){
   $('#destination').hidden=folder
   $('#tile-colours').hidden=folder
   previewTile()
-  $('#chrome').hidden=folder || !!editing
   $('#editor h2').textContent=(editing?'Edit ':'Add ')+(folder?'folder':'link')
 }
 function folderPath(item){
@@ -281,7 +280,6 @@ $('#parent').onchange=()=>{if(editing)updatePosition()}
 function openForm(item){
   editing=item
   $('#editor form').reset()
-  $('#chrome').open=false
   if(!item || item.url){
     const folders=items.filter(i=>!i.url).map(i=>new Option(folderPath(i),i.id))
     $('#parent').replaceChildren(new Option('Home',''),...folders)
@@ -420,7 +418,33 @@ api('suggest').then(({provider})=>{
 }).catch(()=>{}) // Keep the generic disclosure if the provider lookup fails.
 
 // Open a draft on the dashboard's own origin. The fragment stays out of HTTP requests.
-const target=JSON.stringify(location.origin+'/#add?')
+const draftBase=location.origin+'/#add?'
+const target=JSON.stringify(draftBase)
+const browserChoice=$('#browser-choice')
+const toolbarHelp={
+  chromium:'Drag the shortcut below to the bookmarks or favourites bar. Show the bar with ⌘ + Shift + B on Mac or Ctrl + Shift + B on Windows and Linux.',
+  safari:'In Safari, choose View → Show Favourites Bar, then drag the shortcut below to the bar.',
+  firefox:'In Firefox, right-click the toolbar and choose Bookmarks Toolbar → Always Show. Drag the shortcut below to that toolbar.'
+}
+function detectedBrowser(){
+  const ua=navigator.userAgent
+  // iPadOS can use a desktop Mac user agent.
+  if(/iPhone|iPad|iPod/.test(ua) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1)) return 'ios'
+  if(ua.includes('Firefox/')) return 'firefox'
+  if(ua.includes('Safari/') && !/Chrome|Chromium|Edg\//.test(ua)) return 'safari'
+  return 'chromium'
+}
+function showBrowserSetup(){
+  const mobile=browserChoice.value==='ios'
+  $('#desktop-setup').hidden=mobile
+  $('#ios-setup').hidden=!mobile
+  $('#toolbar-help').textContent=toolbarHelp[browserChoice.value] || ''
+}
+browserChoice.value=detectedBrowser()
+browserChoice.onchange=showBrowserSetup
+showBrowserSetup()
+$('#shortcut-template').textContent=draftBase+'url=[EncodedURL]&title=[EncodedTitle]'
+$('#local-warning').hidden=!/^(localhost|127\..*|\[::1\])$/.test(location.hostname)
 $('#bookmarklet').href=`javascript:void(window.open(${target}+new URLSearchParams({url:location.href,title:document.title}),"_blank","noopener,noreferrer"))`
 $('#bookmarklet').onclick=e=>e.preventDefault()
 const draft=location.hash.startsWith('#add?')?new URLSearchParams(location.hash.slice(5)):null
@@ -538,7 +562,7 @@ function applyAppearance({title,theme,tilesPerRow}){
   document.title=title
   $('#brand-title').textContent=title
   $('.brand').title=title
-  $('#bookmarklet').textContent='Save to '+(title==='TZLab Dash'?'TZLab':title)
+  $('#shortcut-name').textContent=$('#bookmarklet').textContent='Save to '+(title==='TZLab Dash'?'TZLab':title)
 }
 function resetAppearance(){
   dashboardTitle.value=savedAppearance.title
@@ -552,17 +576,20 @@ function previewAppearance(){
   applyAppearance({title:dashboardTitle.value.trim() || savedAppearance.title,theme:appearance.elements.theme.value,
     tilesPerRow:count.validity.valid?count.valueAsNumber:savedAppearance.tilesPerRow})
 }
-function showDatabase(show){
-  appearance.hidden=show
-  $('#database').hidden=!show
-  $('#show-appearance').setAttribute('aria-pressed',String(!show))
-  $('#show-database').setAttribute('aria-pressed',String(show))
-  if(show) applyAppearance(savedAppearance)
+const sectionButtons=settings.querySelectorAll('.settings-switch button')
+function showSettingsSection(id){
+  for(const button of sectionButtons){
+    const section=document.getElementById(button.getAttribute('aria-controls'))
+    section.hidden=section.id!==id
+    button.setAttribute('aria-pressed',String(!section.hidden))
+  }
+  if(appearance.hidden) applyAppearance(savedAppearance)
   else previewAppearance()
 }
 applyAppearance(savedAppearance)
-$('#show-appearance').onclick=()=>showDatabase(false)
-$('#show-database').onclick=()=>showDatabase(true)
+for(const button of sectionButtons){
+  button.onclick=()=>showSettingsSection(button.getAttribute('aria-controls'))
+}
 $('#cancel-appearance').onclick=$('#settings-close').onclick=()=>{
   applyAppearance(savedAppearance)
   settings.close()
@@ -602,7 +629,7 @@ function busySettings(busy){
 }
 $('#settings').onclick=()=>{
   resetAppearance()
-  showDatabase(false)
+  showSettingsSection('appearance')
   resetReview()
   const links=items?.filter(item=>item.url).length
   $('#database-count').textContent=items?counts({links,folders:items.length-links}):'Counts unavailable'

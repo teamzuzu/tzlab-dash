@@ -64,7 +64,7 @@ form input{margin-top:6px;font-weight:400}
 .placement{display:flex;gap:12px}
 .placement label{flex:1;min-width:0}
 #destination:not([hidden])+#placement{flex:0 0 105px}
-.placement select,#browser-choice{display:block;width:100%;margin-top:6px;padding:10px;border:1px solid #cad6e2;border-radius:10px;background:white;font:400 15px system-ui;color:inherit}
+.placement select,:where(#browser-choice){display:block;width:100%;margin-top:6px;padding:10px;border:1px solid #cad6e2;border-radius:10px;background:white;font:400 15px system-ui;color:inherit}
 #browser-choice{margin-bottom:16px}
 #ios-setup ol{padding-left:20px;font-size:14px;line-height:1.5}
 #ios-setup li{margin-bottom:10px}

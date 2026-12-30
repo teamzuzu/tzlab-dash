@@ -1,0 +1,137 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import dns from 'node:dns/promises'
+import https from 'node:https'
+import {Readable} from 'node:stream'
+import {EventEmitter} from 'node:events'
+import sharp from 'sharp'
+import {publicDomain,publicAddress,siteClient,siteURL,pageIcons} from './discovery.js'
+import {findArtwork} from './artwork.js'
+import {suggest} from './icons.js'
+
+test('discovery limits names, ports, redirects and DNS answers to public destinations',async t=>{
+  assert.equal(publicDomain('admin.service.example.co.uk'),'example.co.uk')
+  for(const host of ['app.internal','localhost','app.local','app.onion','a.home.arpa','10.1.1.1','[::1]']){
+    assert.equal(publicDomain(host),null)
+  }
+  for(const ip of ['127.0.0.1','10.0.0.1','192.168.1.1','169.254.169.254','100.64.0.1','168.63.129.16',
+    '::1','fe80::1','fd00::1','::ffff:10.0.0.1','64:ff9b::7f00:1']){
+    assert.equal(publicAddress(ip),false)
+  }
+  const base='https://example.org/'
+  for(const ref of ['//other.org/x','//staff.example.org','http://example.org','https://a:b@example.org',
+    'https://example.org:8443','data:image/png,foo','file:///etc/hosts']){
+    assert.equal(siteURL(ref,base,'example.org'),null)
+  }
+  t.mock.method(dns,'lookup',async()=>[{address:'1.1.1.1',family:4},{address:'::1',family:6}])
+  const request=t.mock.method(https,'get',()=>{throw Error('unexpected')})
+  await assert.rejects(siteClient('example.org',new AbortController().signal).get(new URL(base)),/non_public_address/)
+  assert.equal(request.mock.callCount(),0)
+})
+
+test('homepage candidates prefer touch icons, remove duplicates and ignore unrelated logos',()=>{
+  const icons=pageIcons(`
+    <meta property="og:image" content="/preview.jpg"><img alt="Partner logo" src="/partner.png">
+    <link href="/favicon.ico" rel="shortcut icon"><link rel="icon" href="/favicon.ico">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple.png">
+    <link rel="icon" href="//other.org/image"><img alt="Example logo" src="/brand.png">`,
+    'https://example.org/','example.org')
+  assert.deepEqual(icons.map(i=>i.url.pathname),['/apple.png','/favicon.ico','/brand.png','/preview.jpg'])
+})
+
+test('WebP, simple SVG and PNG or bitmap ICO entries become WebP, unsafe vectors fail closed',async t=>{
+  const create={width:48,height:48,channels:4,background:'red'}
+  const png=await sharp({create}).png().toBuffer()
+  const webp=await sharp({create}).webp().toBuffer()
+  const svg='<svg viewBox="0 0 48 48"><rect width="48" height="48" fill="red"/></svg>'
+  function ico(data){
+    const header=Buffer.alloc(22)
+    header[2]=header[4]=1
+    header[6]=header[7]=48
+    header.writeUInt32LE(data.length,14)
+    header[18]=22
+    return Buffer.concat([header,data])
+  }
+  const bmp=Buffer.alloc(40+48*48*4)
+  bmp[0]=40
+  bmp[4]=48
+  bmp[8]=96
+  bmp[14]=32
+  bmp.fill(200,40)
+  let response
+  t.mock.method(globalThis,'fetch',async()=>response)
+  for(const [type,data,valid] of [['image/webp',webp,true],['image/x-icon',ico(png),true],
+    ['image/vnd.microsoft.icon',ico(bmp),true],['image/svg+xml',svg,true],
+    ['image/svg+xml','<svg><image href="file:///example"/></svg>',false],
+    ['image/svg+xml','<!DOCTYPE svg><svg/>',false],['image/x-icon',ico(Buffer.alloc(0)),false],
+    ['image/png',Buffer.alloc(1024*1024+1),false]]){
+    response=new Response(data,{headers:{'content-type':type}})
+    const results=await findArtwork({domain:'example.org'},()=>{})
+    assert.equal(results.length,valid?1:0,type)
+    if(valid) assert.match(results[0].image,/^data:image\/webp;base64,/)
+  }
+})
+
+test('public website discovery pins HTTPS, deduplicates and caches, even when AI misses the domain',async t=>{
+  const env=process.env
+  process.env={...env,AI_PROVIDER:'openai',OPENAI_API_KEY:'mock'}
+  t.after(()=>{process.env=env})
+  t.mock.method(console,'log',()=>{})
+  const dnsMock=t.mock.method(dns,'lookup',async host=>{
+    assert.equal(host,'example.org.')
+    return [{address:'1.1.1.1',family:4}]
+  })
+  const png=await sharp({create:{width:96,height:96,channels:3,background:'navy'}}).png().toBuffer()
+  const other=await sharp({create:{width:64,height:64,channels:3,background:'red'}}).png().toBuffer()
+  const paths=[]
+  t.mock.method(https,'get',(url,options,accept)=>{
+    assert.equal(url.origin,'https://example.org')
+    options.lookup(url.hostname,{},(_,ip)=>assert.equal(ip,'1.1.1.1'))
+    paths.push(url.pathname)
+    const html=url.pathname==='/'
+    const data=html?Buffer.from('<link rel="icon" href="/icon.png">'):png
+    const res=Readable.from([data])
+    res.statusCode=200
+    res.headers={'content-type':html?'text/html':'image/png'}
+    accept(res)
+    return new EventEmitter()
+  })
+  let calls=0
+  t.mock.method(globalThis,'fetch',async(url,opts)=>{
+    assert.doesNotMatch(url+(opts.body||''),/internalhost|secret/)
+    if(url.startsWith('https://api.openai.com/')){
+      calls++
+      if(calls===3) return Response.json({},{status:429})
+      const text=JSON.stringify({name:'Example',category:'code',brand:'Example',domain:''})
+      return Response.json({output:[{type:'message',content:[{text}]}]})
+    }
+    return new Response(url.includes('duckduckgo')?other:png,{headers:{'content-type':'image/png'}})
+  })
+  const args={url:'https://internalhost.example.org/secret?a=secret'}
+  const result=await suggest(args)
+  assert.equal(result.imageSource,'website')
+  assert.equal(result.alternatives.length,1)
+  assert.equal(result.alternative.imageSource,'duckduckgo')
+  assert.deepEqual(paths.sort(),['/','/favicon.ico','/icon.png'])
+  assert.equal((await suggest(args)).cached,true)
+  assert.equal(dnsMock.mock.callCount(),1)
+  await suggest({...args,refresh:true})
+  assert.equal(calls,2)
+  const fallback=await suggest({...args,refresh:true})
+  assert.equal(fallback.status,'unavailable')
+  assert.equal(fallback.imageSource,'website')
+})
+
+test('website redirects cannot move discovery to another domain',async t=>{
+  t.mock.method(dns,'lookup',async()=>[{address:'1.1.1.1',family:4}])
+  const request=t.mock.method(https,'get',(_url,_opts,accept)=>{
+    const res=Readable.from([])
+    res.statusCode=302
+    res.headers={location:'https://example.net/logo.png'}
+    accept(res)
+    return new EventEmitter()
+  })
+  const client=siteClient('example.org',new AbortController().signal)
+  await assert.rejects(client.get(new URL('https://example.org/')),/blocked_redirect/)
+  assert.equal(request.mock.callCount(),1)
+})

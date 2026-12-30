@@ -1,3 +1,5 @@
+import dns from 'node:dns/promises'
+import https from 'node:https'
 import sharp from 'sharp'
 import {findArtwork} from './artwork.js'
 import test from 'node:test'
@@ -363,6 +365,20 @@ test('AI looks up real artwork even for a local match and prefers colour',async 
   assert.doesNotMatch(JSON.stringify(logEntries()),/data:image|sonarr\.tv|my-private-host|private-key/)
 })
 
+test('TxODDS-style JPEG favicons produce WebP thumbnails only when the content type matches',async t=>{
+  const jpeg=await sharp({create:{width:256,height:256,channels:3,background:'navy'}}).jpeg().toBuffer()
+  let type='image/jpeg; charset=binary'
+  t.mock.method(globalThis,'fetch',async()=>new Response(jpeg,{headers:{'content-type':type}}))
+  const lookup=()=>findArtwork({domain:'txodds.net'},()=>{})
+  const [match]=await lookup()
+  assert.equal(match.imageSource,'google-favicon')
+  const metadata=await sharp(Buffer.from(match.image.split(',')[1],'base64')).metadata()
+  assert.equal(metadata.format,'webp')
+  assert.equal(metadata.width,256)
+  type='image/png'
+  assert.deepEqual(await lookup(),[])
+})
+
 test('untrusted paths, internal addresses and model URLs never become download targets',async t=>{
   const mock=t.mock.method(globalThis,'fetch',()=>{throw Error('unexpected')})
   for(const domain of ['127.0.0.1','169.254.169.254','host.local','service.lan','https://example.com','user.example.com','a.com/path']){
@@ -381,7 +397,7 @@ test('unusable remote images fall back to local artwork without losing the AI re
     return logoResponse(16,'blue')
   })
   const result=await suggest({name:'Docs'})
-  assert.deepEqual(result,{name:'Python docs',icon:'local-python',status:'ai',provider:'openai'})
+  assert.deepEqual(result,{name:'Python docs',icon:'local-python',status:'ai',provider:'openai',lookupReason:'too_small'})
   assert.deepEqual(logEntries().filter(r=>r.event==='artwork.lookup').map(r=>r.reason).sort(),['invalid_image','too_small'])
 })
 
@@ -436,7 +452,9 @@ test('a folder ignores invented brands and downloads no product logos',async t=>
 })
 
 test('direct logo lookup uses only the registered domain and requires opt-in',async t=>{
-  const mock=t.mock.method(globalThis,'fetch',async()=>logoResponse(64,'red'))
+  t.mock.method(dns,'lookup',async()=>[{address:'1.1.1.1',family:4}])
+  t.mock.method(https,'get',()=>{throw Error('offline fixture')})
+  const mock=t.mock.method(globalThis,'fetch',async url=>logoResponse(64,url.includes('jsdelivr')?'red':'blue'))
   const args={name:'Private label',url:'https://user:pass@secret.example.co.uk:8080/private?key=hidden'}
   await suggest(args)
   for(const url of ['http://192.168.0.1','http://nas.local','http://localhost:8080']){
@@ -452,7 +470,8 @@ test('direct logo lookup uses only the registered domain and requires opt-in',as
   assert.equal(result.imageSource,'dashboard-icons')
   assert.equal(result.alternative.imageSource,'google-favicon')
   const urls=mock.mock.calls.map(call=>call.arguments[0])
-  assert.equal(urls.length,2)
+  assert.equal(urls.length,3)
+  assert.equal(urls[2],'https://icons.duckduckgo.com/ip3/example.co.uk.ico')
   assert.match(urls[0],/\/png\/example\.png$/)
   assert.equal(new URL(urls[1]).searchParams.get('url'),'https://example.co.uk')
   assert.doesNotMatch(JSON.stringify(urls),/secret|private|hidden|user|pass/i)
@@ -460,6 +479,7 @@ test('direct logo lookup uses only the registered domain and requires opt-in',as
 
 test('missing matches and old globe suggestions use the dashboard logo without overriding a manual globe',async t=>{
   t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:404}))
+  t.mock.method(dns,'lookup',async()=>[])
   const item={name:'Unlisted service',url:'https://unlisted-tzlab-service.org'}
   const logo='/icons/local-tzlab-dash.svg'
   for(const online of [false,true]){

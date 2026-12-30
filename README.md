@@ -116,11 +116,15 @@ Click the bookmarklet on a website or choose the shortcut from Safari’s Share 
 
 For folders, **Suggest folder icon** chooses a category instead of looking up a product logo. Common titles such as Media and Music use colour icons directly. Other titles can use AI to choose a category. To replace a previously suggested logo, edit the folder, click **Suggest folder icon**, then **Save**. Custom uploads are preserved.
 
-Without AI keys, click **Find logo and suggest name** to try Dashboard Icons and Google favicons. In the default auto mode the server derives a filename from the registered domain and sends it to jsDelivr. Google receives the registered domain, excluding subdomains, paths and query strings. IP addresses, single-label hosts and local suffixes such as `.local` stay offline. Set `AI_PROVIDER=local` to disable all external matching.
+Without AI keys, default auto mode allows manual online lookup using the registered domain and a derived Dashboard Icons filename. IP addresses, single-label hosts and local suffixes stay offline in this mode.
 
 Bookmarks without artwork retain their initials when a lookup fails. New link suggestions and old automatic globe placeholders use the TZLab Dash logo as their fallback. Manually selected icons and uploaded images are preserved. To update a previously imported bookmark, edit it, run the lookup and save the preview. Importing the same URL with duplicate skipping enabled leaves its existing image untouched.
 
-For links with an AI key, **Find logo and suggest name** asks Gemini or OpenAI to identify the product, its [Dashboard Icons](https://github.com/homarr-labs/dashboard-icons) filename and its official domain. The server looks for a PNG on jsDelivr and a favicon through Google. It checks the downloaded files, prefers colour and then resolution, and previews the best match. Use **Use alternative** to switch when both sources return usable images.
+Choose **Find logo and suggest name** to see up to six choices. The first is selected automatically. Click another logo to preview it on your tile, then **Save**. The server checks the bookmark’s registered domain even when Gemini or OpenAI suggests a different domain or fails. It looks for homepage icons, Apple touch icons, logo images, social previews, [Dashboard Icons](https://github.com/homarr-labs/dashboard-icons) and favicons from Google and DuckDuckGo. It does not run an image search.
+
+The server decodes PNG, JPEG, WebP, common ICO files (embedded PNG or uncompressed 24/32-bit bitmaps) and simple SVG shapes. It rejects oversized files, tiny raster images and unsupported SVG features such as external images. It compares small previews to remove near duplicates and scores candidates by source, colour, resolution and transparency. Social previews rank last and can depict something other than the logo.
+
+Successful suggestions with downloaded artwork are cached in memory for 30 minutes, up to 48 entries per process. Repeating the same lookup can avoid an AI call. Running **Find logo and suggest name** with an online logo selected requests fresh results.
 
 With an AI key, new links without artwork also run this lookup on save. Without a key, automatic matching on save stays local. To refresh an existing bookmark, open its edit menu and click **Find logo and suggest name**, then **Save**. The selected logo is saved as a WebP thumbnail in SQLite, so opening the dashboard doesn't repeat the lookup. Existing bookmarks are not sent for bulk processing.
 
@@ -152,9 +156,9 @@ kubectl create secret generic tzlab-dash-ai --from-env-file="$HOME/.tzlab-dash-a
 kubectl rollout restart deployment/tzlab-dash
 ```
 
-AI requests send the hostname (links only), typed label and any submitted thumbnail to the selected provider, even for known bookmarks. Credentials, paths, query strings and fragments are stripped from the website field. Provider charges and quotas may apply. A custom upload is preserved. Uploading a raster image with a blank name requests a name, and skips online artwork downloads.
+AI requests include the registered domain for recognised public suffixes, any known product match, the typed name and any submitted thumbnail. The website field excludes credentials, IP addresses, subdomains, ports, paths, query strings and fragments. Keep private details out of the typed name and uploads. Provider charges and quotas may apply. Uploading an image with a blank name requests a name and skips online artwork downloads.
 
-AI logo lookups send the model's product slug to jsDelivr and its suggested public domain to Google's favicon service. The server only contacts those fixed image hosts, rejects redirects and ignores arbitrary URLs. The model can misidentify products, so check the preview. Use `AI_PROVIDER=local` to disable all external lookups.
+With AI enabled or when requesting direct lookup, the server can contact the bookmark’s registered domain and its `www` host over HTTPS on port 443. It checks resolved addresses, pins the connection to a public address and restricts redirects and artwork links to those two hosts. The site sees the server’s IP address. A private subdomain under a public domain can still cause a lookup of the public parent. The server sends the public parent domain to Google and DuckDuckGo, the model’s suggested registered domain to Google and its product slug to jsDelivr. Model output never determines the destination of a direct website request. Use `AI_PROVIDER=local` to disable all external lookups.
 
 The bundled SVG collection is supplemented by [Simple Icons](https://simpleicons.org/) and [Lucide](https://lucide.dev/). Brand marks belong to their respective owners.
 
@@ -177,9 +181,9 @@ On startup, `suggestion.config` reports the requested and active providers, mode
 | `suggestion.result` with `status=offline` | No AI call. Check `reason` for a known folder label, missing key, invalid provider or local-only mode. |
 | `suggestion.result` with `status=direct` | Domain-based logo lookup without AI. |
 | `ai.request` | An outbound request is starting. Find the result with the same `requestId`. |
-| `artwork.lookup` | Each image source reports success, dimensions and whether colour was detected, or a failure reason. |
-| `suggestion.result` with `status=ai` | A valid response arrived. Check `brandMatch`, `nameMatch`, `category` and `selectedBy` to see how the app chose the icon. |
-| `suggestion.result` with `status=unavailable` | The app fell back to local matching. Check `reason`, `durationMs` and the provider's `httpStatus` if available. |
+| `artwork.lookup` | Sources report dimensions and colour or a failure reason. Homepage and gallery entries show candidate and distinct result counts. |
+| `suggestion.result` with `status=ai` | A valid or cached response is available. Check `brandMatch`, `nameMatch`, `category` and `selectedBy` to see how the app chose the icon. |
+| `suggestion.result` with `status=unavailable` | The AI call failed. Public website artwork may still be available. Check `reason`, `durationMs` and the provider's `httpStatus` if available. |
 | `suggestion.rejected` | The dashboard rejected the request before matching. Check the HTTP status. |
 
 `render=downloaded` means the preview uses an online image. The `library` field identifies its source. Some official logos are monochrome. If neither source provides a usable image, a successful AI response can still give `render=monochrome` when the app selects a Simple Icons or Lucide mask. `render=original` preserves the bundled SVG's own colours, which may also be monochrome. `preset` uses a built-in tile style and `upload` keeps the uploaded image.
@@ -214,7 +218,7 @@ The explorer is served entirely by the app. Download [OpenAPI JSON](http://127.0
 - PUT /api/items/:id updates an item without changing its type. To move a bookmark, set `parent` to a folder ID or `null` for Home. Omit `parent` to keep the current location. Folders can be reordered within their page. Set `position` to choose a slot. Otherwise, moving to a different page appends the bookmark and edits on the same page retain its position. Include the name, URL, image and any imageSource to retain them.
 - DELETE /api/items/:id removes the item and any descendants.
 - GET /api/suggest reports the active provider (`gemini`, `openai` or `local`) and whether `directLookup` is available without exposing credentials.
-- POST /api/suggest accepts `kind` (`link` by default, or `folder` without a URL), optional name, URL (field `url`) and raster data URL (field `image`). Set `online: true` to allow direct lookup when available. Returns name, icon slug, status (`ai`, `direct`, `offline` or `unavailable`) and the provider if an AI request was attempted. For an online match, store the returned `image` data URL and `imageSource` (`dashboard-icons` or `google-favicon`) together on the item. The optional `alternative` contains another such pair. Otherwise use `/icons/{slug}.svg` or keep the uploaded image.
+- POST /api/suggest accepts `kind` (`link` by default, or `folder` without a URL), optional name, URL (field `url`) and raster data URL (field `image`). Set `online: true` to allow direct lookup when available. Returns name, icon slug, status (`ai`, `direct`, `offline` or `unavailable`) and the provider if an AI request was attempted. For an online match, store the returned `image` data URL and `imageSource` (`dashboard-icons`, `google-favicon`, `duckduckgo`, `website` or `website-preview`) together on the item. The optional `alternatives` array contains up to five more pairs, with the first repeated in `alternative` for compatibility. Send `refresh: true` to bypass the cache. A response may include `cached: true` or a `lookupReason` when no image was usable. Otherwise use `/icons/{slug}.svg` or keep the uploaded image.
 
 Send bodies as application/json. Run `npm test` for offline matching and mocked Gemini and OpenAI tests.
 

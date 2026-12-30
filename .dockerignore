@@ -3,6 +3,8 @@
 !package-lock.json
 !icons.js
 !artwork.js
+!discovery.js
+!image-input.js
 !server.js
 !public/
 !public/**

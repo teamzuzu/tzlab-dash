@@ -3,12 +3,13 @@ import {sites} from './sites.js'
 const $=selector=>document.querySelector(selector)
 const el=(tag,cls='',text='')=>Object.assign(document.createElement(tag),{className:cls,textContent:text})
 const dialog=$('#editor'), title=$('#title'), url=$('#url'), search=$('#search')
-let items=[],editing,folder,image,imageSource,alternative,backgroundColor=null,version=0
-const sourceNames={'chrome-favicon':'Chrome export','dashboard-icons':'Dashboard Icons','google-favicon':'Google favicon'}
+let items=[],editing,folder,image,imageSource,backgroundColor=null,version=0
+const sourceNames={'chrome-favicon':'Chrome export','dashboard-icons':'Dashboard Icons','google-favicon':'Google favicon',
+  duckduckgo:'DuckDuckGo favicon',website:'Website logo','website-preview':'Website preview',library:'Icon library'}
 const providerNames={gemini:'Google Gemini',openai:'OpenAI'}
 const localHint='Matching runs locally.'
 let folderHint='Suggestions may send the folder name and any upload to the configured AI provider.'
-let matchingHint='Suggestions may send the hostname, name and thumbnail to the configured AI provider.'
+let matchingHint='Suggestions may send the registered domain, name and thumbnail to the configured AI provider.'
 const byId=id=>items.find(i=>i.id===id)
 const children=id=>items.filter(i=>i.parent===id)
 const current=()=>byId(Number(location.hash.slice(1)))?.id??null
@@ -227,25 +228,41 @@ function setColour(colour){
 }
 $('#auto-colour').onclick=()=>setColour(null)
 colourPicker.oninput=()=>setColour(colourPicker.value)
-function showImage(value,source=null,other=null){
+const gallery=$('#logo-gallery')
+function showImage(value,source=null,choices=[]){
   image=value
   imageSource=source
-  alternative=other
   $('#clear').hidden=!image
   previewTile()
-  $('#alternate').hidden=!other
-  if(other){
-    $('#alternate img').src=other.image
-    $('#alternate').title=sourceNames[other.imageSource]
+  gallery.replaceChildren()
+  gallery.hidden=choices.length<2
+  if(gallery.hidden)return
+  for(const [index,choice] of choices.entries()){
+    const button=el('button')
+    button.type='button'
+    button.title=(index===0?'Best match · ':'')+sourceNames[choice.imageSource]
+    button.setAttribute('aria-label',button.title+' ('+(index+1)+' of '+choices.length+')')
+    button.setAttribute('aria-pressed',String(choice.image===value))
+    const img=el('img')
+    img.alt=''
+    img.src=choice.image
+    button.append(img)
+    button.onclick=()=>{
+      invalidate()
+      image=choice.image
+      imageSource=choice.imageSource
+      for(const option of gallery.children) option.setAttribute('aria-pressed',String(option===button))
+      previewTile()
+      $('#hint').textContent=button.title
+    }
+    gallery.append(button)
   }
 }
-$('#alternate').onclick=()=>{
-  invalidate()
-  showImage(alternative.image,alternative.imageSource,{image,imageSource})
-  $('#hint').textContent='Logo from '+sourceNames[imageSource]
-}
 function setType(value){
-  if(Boolean(folder)!==Boolean(value) && imageSource!=='library' && (imageSource || image?.startsWith('/icons/'))) showImage(null)
+  if(Boolean(folder)!==Boolean(value)){
+    if(imageSource==='library') showImage(image,imageSource)
+    else if(imageSource || image?.startsWith('/icons/')) showImage(null)
+  }
   folder=Boolean(value)
   $('#suggest').textContent=folder?'✦ Suggest folder icon':'✦ Find logo and suggest name'
   title.placeholder=folder?'Folder name':'Bookmark name'
@@ -308,20 +325,25 @@ function address(){
   const v=url.value.trim()
   return folder||!v?null:/^https?:\/\//i.test(v)?v:'https://'+v
 }
-async function suggest(filename='',online=false){
+async function suggest(filename='',online=false,refresh=false){
   invalidate()
   const token=version
   $('#suggest').disabled=$('#save').disabled=true
   $('#hint').textContent='Finding a match…'
   const upload=!imageSource && image?.startsWith('data:')?image:null
   try{
-    const result=await api('suggest','POST',{online,kind:folder?'folder':'link',name:title.value,url:address(),image:upload})
+    const result=await api('suggest','POST',{kind:folder?'folder':'link',name:title.value,url:address(),image:upload,online,refresh})
     if(token!==version)return
     if(!title.value.trim()) title.value=result.name||filename
     const provider=providerNames[result.provider]
     if(result.image && !upload){
-      showImage(result.image,result.imageSource,result.alternative)
-      $('#hint').textContent=(provider?provider+' · ':'')+'Logo from '+sourceNames[result.imageSource]
+      const choices=[{image:result.image,imageSource:result.imageSource},...(result.alternatives||[])]
+      if(result.icon!=='local-tzlab-dash' && result.icon.startsWith('local-') && choices.length<6){
+        choices.push({image:'/icons/'+result.icon+'.svg',imageSource:'library'})
+      }
+      showImage(result.image,result.imageSource,choices)
+      const status=result.status==='unavailable'?provider+' unavailable':result.cached?'Cached result':'Best match'
+      $('#hint').textContent=status+' · '+sourceNames[result.imageSource]+(choices.length>1?' · Select a logo to preview.':'')
     }else if(upload){
       $('#hint').textContent=result.status==='ai'?provider+' suggestion · Kept your upload.':'Kept your upload. Used local matching.'
     }else if(folder){
@@ -329,7 +351,7 @@ async function suggest(filename='',online=false){
       $('#hint').textContent=result.status==='unavailable'?provider+' unavailable. Used a local folder icon.':'Folder icon suggested.'
     }else if(editing && !image && result.icon==='local-tzlab-dash'){
       $('#hint').textContent='No matching logo found. Keeping the current tile.'
-    }else if(imageSource && (imageSource!=='library' || result.icon==='local-tzlab-dash')){
+    }else if(imageSource){
       $('#hint').textContent='No new logo found. Kept the existing image.'
     }else{
       showImage('/icons/'+result.icon+'.svg')
@@ -339,6 +361,13 @@ async function suggest(filename='',online=false){
         offline:'Local match',
         unavailable:provider+' unavailable. Used local matching.'
       }[result.status]
+    }
+    if(result.lookupReason){
+      const detail={timeout:'Lookup timed out.',non_public_address:'Website lookup skipped for a private address.',
+        too_small:'Icons were too small.',invalid_image:'The returned image was unusable.',
+        http_error:'No image was available from the requested sources.',fetch_or_decode_failed:'Could not download or read the logo.',
+        too_large:'The file exceeded the size limit.',unsafe_svg:'Unsupported SVG features.'}
+      $('#hint').textContent+=' '+detail[result.lookupReason]
     }
   }catch(e){
     if(token===version) $('#hint').textContent=e.message
@@ -372,11 +401,16 @@ $('#file').onchange=async e=>{
 $('#clear').onclick=()=>{invalidate();showImage(null);$('#file').value=''}
 $('#link').onclick=()=>{setType(false);invalidate()}
 $('#folder').onclick=()=>{setType(true);invalidate()}
-$('#suggest').onclick=()=>suggest('',true)
+$('#suggest').onclick=()=>suggest('',true,Boolean(imageSource && imageSource!=='library'))
 dialog.onclose=invalidate
 $('#close').onclick=()=>dialog.close()
 $('#add').onclick=()=>openForm()
-title.oninput=url.oninput=()=>{invalidate();previewTile()}
+title.oninput=()=>{invalidate();previewTile()}
+url.oninput=()=>{
+  invalidate()
+  if(!editing && imageSource && imageSource!=='library') showImage(null)
+  else showImage(image,imageSource)
+}
 $('#editor form').onsubmit=async e=>{
   e.preventDefault()
   if(!folder&&!address())return $('#error').textContent='Enter a website.'
@@ -420,9 +454,8 @@ api('suggest').then(({provider,directLookup})=>{
   const hint=$('#hint')
   const previous=folder?folderHint:matchingHint
   folderHint=provider==='local'?localHint:providerNames[provider]+' can suggest a category from the folder name or upload when needed.'
-  matchingHint=directLookup?'Find logo checks Dashboard Icons via jsDelivr and Google favicons using the registered domain.':
-    provider==='local'?localHint:
-    providerNames[provider]+' receives the hostname, name and any upload. Logo lookup uses jsDelivr and Google.'
+  matchingHint=directLookup?'Find logo checks the public website, Google, DuckDuckGo and jsDelivr using the registered domain.':provider==='local'?localHint:
+    providerNames[provider]+' receives the registered domain, name and any upload. Logos come from the public site, Google, DuckDuckGo and jsDelivr.'
   if(hint.textContent===previous) hint.textContent=folder?folderHint:matchingHint
 }).catch(()=>{}) // Keep the generic disclosure if the provider lookup fails.
 

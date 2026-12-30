@@ -335,7 +335,9 @@ export const server = createServer(async (req,res)=>{
     if(suggestion){
       check(kind==='link' || (kind==='folder' && !url),'Invalid suggestion kind')
       check(name.trim()||url||image,'Enter a website or name')
-      return json(await suggest({name,url,image,kind,online:body.online===true},shutdown.signal))
+      const {refresh=false}=body
+      check(typeof refresh==='boolean','Invalid refresh option')
+      return json(await suggest({name,url,image,kind,online:body.online===true,refresh},shutdown.signal))
     }
     check(parent===null || (Number.isSafeInteger(parent) && find.get(parent)?.url===null),'Folder missing')
     if(id){

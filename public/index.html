@@ -144,6 +144,19 @@
     <p role="status" id="backup-status"></p>
   </section>
 </dialog>
+<dialog id="folder-removal" aria-labelledby="removal-title" aria-describedby="removal-summary removal-warning">
+  <h2 id="removal-title"></h2>
+  <p id="removal-summary"></p>
+  <div id="keep-option">
+    <p id="keep-description"></p>
+    <button id="keep-contents" aria-describedby="keep-description">Move contents and remove folder</button>
+  </div>
+  <p id="removal-warning"></p>
+  <div class="row">
+    <button id="cancel-removal" autofocus>Cancel</button>
+    <button id="delete-contents" aria-describedby="removal-warning">Delete permanently</button>
+  </div>
+</dialog>
 <dialog id="editor"><form>
 <div class="row"><h2></h2><button type="button" id="close" aria-label="Close">×</button></div>
 <div id="tabs"><button type="button" id="link">Link</button><button type="button" id="folder">Folder</button></div>

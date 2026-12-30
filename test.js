@@ -40,6 +40,7 @@ test('the built-in API explorer serves a complete OpenAPI description and local 
   const expected={
     '/api/bookmarks/import':['post'],
     '/api/items':['get','post'],
+    '/api/folders/{id}/removal':['get','post'],
     '/api/items/{id}':['put','patch','delete'],
     '/api/icons':['get'],
     '/icons/{slug}.svg':['get'],

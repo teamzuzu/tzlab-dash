@@ -67,18 +67,29 @@ add(bookmarks,'post','/api/items','Create a bookmark or folder',
     status:201,requestBody:body(object(fields,['name']),sample),errors:writeErrors,
     confirm:'Create this item on the shared dashboard?'})
 add(bookmarks,'put','/api/items/{id}','Edit or move a tile',
-  'Include the existing name, URL, image and imageSource to keep them. Omit parent and backgroundColor to retain those values. Links can move between folders. The item type cannot change. Keep the JSON body under 500,000 characters.',
+  'Include the existing name, URL, image and imageSource to keep them. Omit parent and backgroundColor to retain those values. Move links or folders, excluding a folder’s own subtree. The item type cannot change. Keep the JSON body under 500,000 characters.',
   response('Updated item.',item,saved),{
     parameters:params,requestBody:body(object({...fields,position},['name']),sample),errors:[...writeErrors,404],
     confirm:'Replace the saved fields for this tile? Omitted images will be cleared.'})
 const move={parent:null,position:1}
-add(bookmarks,'patch','/api/items/{id}','Reorder a tile',
-  'Send the current parent and the desired position. The other tiles shift to make room.',
+add(bookmarks,'patch','/api/items/{id}','Reorder or move a tile',
+  'Send the current parent and either a position to reorder or a destination folder ID on the same page to append the tile.',
   response('Updated position.',object({id,parent,position}),{id:23,...move}),{
-    parameters:params,requestBody:body(object({parent,position}),move),errors:[...writeErrors,404,409],
-    confirm:'Change the tile order on this page?'})
+    parameters:params,requestBody:body({...object({parent,position,destination:{...id,description:'Sibling folder ID.'}},['parent']),
+      oneOf:[{required:['position']},{required:['destination']}]},move),errors:[...writeErrors,404,409],
+    confirm:'Move this tile?'})
+const removalPath='/api/folders/{id}/removal'
+add(bookmarks,'get',removalPath,'Review folder removal',
+  'Count all descendants and return a confirmation token. A null parentName means Home.',
+  response('Folder details and recursive counts.',object({name,parentName:{...string,nullable:true},...totals,token:string}),
+    {name:'Reading',parentName:null,links:8,folders:2,token:'<confirmation token>'}),{parameters:params,errors:[403,404]})
+add(bookmarks,'post',removalPath,'Remove a reviewed folder',
+  'Use keep to move direct children into the folder’s position, preserving nested folders. Use delete to permanently remove the entire subtree. Review again after any dashboard change.',
+  response('Removed folder ID.',object({deleted:id}),{deleted:23}),{
+    parameters:params,errors:[...writeErrors,404,409],confirm:'Remove the reviewed folder with the selected action?',
+    requestBody:body(object({action:{...string,enum:['keep','delete']},token:string}),{action:'keep',token:'<confirmation token>'})})
 add(bookmarks,'delete','/api/items/{id}','Delete a bookmark or folder',
-  'Deleting a folder also deletes all nested folders and bookmarks.',
+  'Immediately deletes all descendants. Use the folder removal endpoints to review counts or keep the contents.',
   response('Deleted item ID.',object({deleted:id}),{deleted:23}),{
     parameters:params,errors:[403,404],confirm:'Permanently delete this item and everything inside it?'})
 

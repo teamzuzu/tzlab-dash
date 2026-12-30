@@ -89,7 +89,7 @@ function artwork(item,face){
 const grid=$('#grid')
 let dragging, dropTarget, savingOrder=false
 function clearDrop(){
-  dropTarget?.classList.remove('drop-before','drop-after')
+  dropTarget?.classList.remove('drop-before','drop-after','drop-inside')
   dropTarget=null
 }
 function endDrag(){
@@ -105,17 +105,26 @@ grid.ondragstart=e=>{
   e.dataTransfer.setData('text/plain',card.querySelector('.caption').textContent)
   card.classList.add('dragging')
 }
+function dropAction(target,x){
+  if(!target || target===dragging)return
+  if(target.dataset.folder){
+    const {left,width}=target.getBoundingClientRect()
+    if(x>left+width*.2 && x<left+width*.8) return 'drop-inside'
+  }
+  const before=Number(target.dataset.slot)<Number(dragging.dataset.slot) || target.tagName==='BUTTON'
+  return before?'drop-before':'drop-after'
+}
 grid.ondragover=e=>{
   if(!dragging)return
   e.preventDefault()
-  e.dataTransfer.dropEffect='move'
   const target=e.target.closest('[data-slot]')
-  if(target===dropTarget)return
+  const action=dropAction(target,e.clientX)
+  e.dataTransfer.dropEffect=action?'move':'none'
+  if(target===dropTarget && target?.classList.contains(action))return
   clearDrop()
-  if(!target || target===dragging)return
+  if(!action)return
   dropTarget=target
-  const before=Number(target.dataset.slot)<Number(dragging.dataset.slot) || target.tagName==='BUTTON'
-  target.classList.add(before?'drop-before':'drop-after')
+  target.classList.add(action)
 }
 grid.ondragleave=e=>{
   if(!grid.contains(e.relatedTarget)) clearDrop()
@@ -126,12 +135,14 @@ grid.ondrop=async e=>{
   e.preventDefault()
   const target=e.target.closest('[data-slot]')
   const id=dragging.dataset.id
+  const action=dropAction(target,e.clientX)
   const from=dragging.dataset.slot
   endDrag()
-  if(!target || target.dataset.slot===from)return
+  if(!action || target.dataset.slot===from)return
+  const change=action==='drop-inside'?{destination:Number(target.dataset.id)}:{position:Number(target.dataset.slot)}
   savingOrder=true
   try{
-    await api('items/'+id,'PATCH',{parent:current(),position:Number(target.dataset.slot)})
+    await api('items/'+id,'PATCH',{parent:current(),...change})
     await refresh()
   }catch(error){$('#message').textContent=error.message}
   finally{savingOrder=false}
@@ -167,6 +178,7 @@ function render(){
     edit.onclick=()=>openForm(item)
     card.append(a,edit)
     if(!query && visible.length>1){
+      if(!item.url) card.dataset.folder=true
       card.dataset.id=item.id
       card.dataset.slot=index+1
       card.draggable=true
@@ -365,7 +377,6 @@ function setType(value){
   $('#folder').classList.toggle('active',folder)
   $('#link').classList.toggle('active',!folder)
   $('#address').hidden=folder
-  $('#destination').hidden=folder
   $('#tile-colours').hidden=folder
   previewTile()
   $('#editor h2').textContent=(editing?'Edit ':'Add ')+(folder?'folder':'link')
@@ -385,7 +396,7 @@ function invalidate(){
   $('#error').textContent=''
 }
 function updatePosition(){
-  const parent=folder?editing.parent:Number($('#parent').value)||null
+  const parent=Number($('#parent').value)||null
   const siblings=children(parent)
   const sameFolder=parent===editing.parent
   const count=siblings.length+(sameFolder?0:1)
@@ -395,15 +406,20 @@ function updatePosition(){
   $('#position').value=initial
 }
 $('#parent').onchange=()=>{if(editing)updatePosition()}
+function insideFolder(candidate,folder){
+  if(!folder || folder.url)return false
+  for(let i=candidate;i;i=byId(i.parent)){
+    if(i.id===folder.id)return true
+  }
+  return false
+}
 function openForm(item){
   editing=item
   $('#editor form').reset()
   $('#more-logos').open=false
-  if(!item || item.url){
-    const folders=items.filter(i=>!i.url).map(i=>new Option(folderPath(i),i.id))
-    $('#parent').replaceChildren(new Option('Home',''),...folders)
-    $('#parent').value=(item?item.parent:current()) ?? ''
-  }
+  const folders=items.filter(i=>!i.url && !insideFolder(i,item)).map(i=>new Option(folderPath(i),i.id))
+  $('#parent').replaceChildren(new Option('Home',''),...folders)
+  $('#parent').value=(item?item.parent:current()) ?? ''
   $('#tabs').hidden=!!item
   $('#remove').hidden=!item
   setType(item && !item.url)
@@ -537,7 +553,7 @@ $('#editor form').onsubmit=async e=>{
   $('#save').disabled=true
   try{
     const originalParent=editing?editing.parent:current()
-    const parent=folder?originalParent:Number($('#parent').value)||null
+    const parent=Number($('#parent').value)||null
     const position=editing?Number($('#position').value):undefined
     const reposition=editing && (parent!==originalParent || position!==children(parent).indexOf(editing)+1)
     // A display-only match shouldn't replace the stored artwork during a move.
@@ -554,8 +570,50 @@ $('#editor form').onsubmit=async e=>{
   }catch(e){$('#error').textContent=e.message}
   finally{$('#save').disabled=false}
 }
+const removal=$('#folder-removal')
+const cancelRemoval=$('#cancel-removal')
+cancelRemoval.onclick=()=>removal.close()
+removal.oncancel=e=>{if(cancelRemoval.disabled)e.preventDefault()}
+
+async function reviewFolder(id){
+  const path='folders/'+id+'/removal'
+  const {name,parentName,links,folders,token}=await api(path)
+  if(!dialog.open || editing?.id!==id)return
+  const contents=links+(links===1?' bookmark':' bookmarks')+' and '+folders+(folders===1?' subfolder':' subfolders')
+  const empty=!links && !folders
+  $('#removal-title').textContent='Delete “'+name+'”?'
+  $('#removal-summary').textContent=empty?'This folder is empty.':'This folder contains '+contents+', including nested items.'
+  $('#keep-option').hidden=empty
+  const destination=parentName===null?'Home':'“'+parentName+'”'
+  $('#keep-description').textContent='Keep everything inside by moving it to '+destination+'. Subfolders stay intact.'
+  $('#removal-warning').textContent=empty?'Deleting this folder cannot be undone.':
+    'Permanently deleting this folder also deletes '+contents+'. This cannot be undone.'
+  async function submit(action){
+    const buttons=removal.querySelectorAll('button')
+    for(const button of buttons) button.disabled=true
+    try{
+      await api(path,'POST',{action,token})
+      removal.close()
+      dialog.close()
+      await refresh()
+    }catch(e){
+      removal.close()
+      $('#error').textContent=e.message
+    }finally{for(const button of buttons) button.disabled=false}
+  }
+  $('#keep-contents').onclick=()=>submit('keep')
+  $('#delete-contents').onclick=()=>submit('delete')
+  removal.showModal()
+}
 $('#remove').onclick=async()=>{
-  if(!confirm('Delete “'+editing.name+'”'+(folder?' and everything inside it':'')+'?'))return
+  if(folder){
+    $('#remove').disabled=true
+    try{await reviewFolder(editing.id)}
+    catch(e){$('#error').textContent=e.message}
+    finally{$('#remove').disabled=false}
+    return
+  }
+  if(!confirm('Delete “'+editing.name+'”?'))return
   try{
     await api('items/'+editing.id,'DELETE')
     dialog.close()

@@ -64,6 +64,7 @@ function placeItem(id,parent,position){
   check(Number.isSafeInteger(position) && position>=1 && position<=ids.length+1,'Invalid tile position')
   ids.splice(position-1,0,id)
   ids.forEach((itemId,index)=>setPosition.run(index+1,itemId))
+  return position
 }
 function transaction(write){
   db.exec('BEGIN IMMEDIATE')
@@ -106,6 +107,35 @@ function validateFields({name,url,image,imageSource,backgroundColor},suggestion=
 
 const importLimit=128*1024*1024
 const instance=randomUUID()
+const dashboardRevision=db.prepare('SELECT total_changes() AS changes, data_version FROM pragma_data_version')
+const descendantCounts=db.prepare(`
+  WITH RECURSIVE contents(id,url) AS (
+    SELECT id,url FROM items WHERE parent=?
+    UNION ALL
+    SELECT i.id,i.url FROM items i JOIN contents c ON i.parent=c.id
+  )
+  SELECT count(url) AS links, count(*)-count(url) AS folders FROM contents
+`)
+const orderedChildren=db.prepare('SELECT id FROM items WHERE parent IS ? '+tileOrder)
+function removalToken(id){
+  return createHash('sha256').update(instance).update(JSON.stringify([id,dashboardRevision.get()])).digest('hex')
+}
+function removeFolder(id,{action,token}){
+  check(action==='keep' || action==='delete','Choose whether to keep or delete the contents.')
+  transaction(()=>{
+    check(token===removalToken(id),'Dashboard changed. Click Delete again to review the folder.',409)
+    const folder=find.get(id)
+    check(folder?.url===null,'Folder missing',404)
+    if(action==='keep'){
+      // Replace the folder in its parent's ordering with its direct children.
+      const children=orderedChildren.all(id)
+      const order=orderedChildren.all(folder.parent).flatMap(row=>row.id===id?children:[row])
+      db.prepare('UPDATE items SET parent=? WHERE parent=?').run(folder.parent,id)
+      order.forEach((row,index)=>setPosition.run(index+1,row.id))
+    }
+    db.prepare('DELETE FROM items WHERE id=?').run(id)
+  })
+}
 const settingsSchema=db.prepare("SELECT sql FROM sqlite_schema WHERE name='settings'").get().sql
 const schema=db.prepare("SELECT sql FROM sqlite_schema WHERE name='items'").get().sql
 
@@ -131,21 +161,30 @@ function inspectBackup(path){
       check(saved.length===1 && saved[0].id===1,'Invalid dashboard settings.')
       appearance=validateSettings(saved[0])
     }
-    // A link may have been moved into a newer folder. Restore folders first.
-    const rows=source.prepare('SELECT * FROM items ORDER BY url IS NOT NULL, id').all()
-    const folders=new Set()
-    for(const row of rows){
+    // A folder can be older than its parent. Walk from Home so parents
+    // are inserted first and unreachable rows (cycles or orphans) fail.
+    const children=new Map()
+    const savedRows=source.prepare('SELECT * FROM items ORDER BY id').all()
+    for(const row of savedRows){
       if(items.sql===legacy) row.imageSource=null
       if(items.sql===legacy || items.sql===unordered) row.position=null
       if(items.sql!==schema) row.backgroundColor=null
       check(row.position===null || (Number.isSafeInteger(row.position) && row.position>0),'Invalid tile position.')
       check(Number.isSafeInteger(row.id) && row.id>0 && row.id<Number.MAX_SAFE_INTEGER,'Invalid item ID.')
-      check(row.parent===null || folders.has(row.parent),'Invalid folder structure.')
       check(row.image===null || row.image.length<500000,'Image too large.')
       validateFields(row)
-      if(row.url===null) folders.add(row.id)
+      if(!children.has(row.parent)) children.set(row.parent,[])
+      children.get(row.parent).push(row)
     }
-    return {rows,appearance,counts:{folders:folders.size,links:rows.length-folders.size}}
+    const rows=children.get(null) || []
+    let folders=0
+    for(const row of rows){
+      if(row.url!==null) continue
+      folders++
+      for(const child of children.get(row.id) || []) rows.push(child)
+    }
+    check(rows.length===savedRows.length,'Invalid folder structure.')
+    return {rows,appearance,counts:{folders,links:rows.length-folders}}
   }catch(error){
     if(error.status) throw error
     check(false,'Cannot read this file. Choose a valid TZLab Dash SQLite backup.')
@@ -197,7 +236,7 @@ async function databaseRequest(action,req,res,json){
     }finally{await file.close()}
     check(size>0,'The backup file is empty.')
     // Bind confirmation to both the reviewed bytes and the current dashboard.
-    const revision=db.prepare('SELECT total_changes() AS changes, data_version FROM pragma_data_version').get()
+    const revision=dashboardRevision.get()
     const token=hash.update(JSON.stringify(revision)).digest('hex')
     if(action==='import'){
       check(req.headers['x-backup-token']===token,'The dashboard or file changed. Choose the backup again to review it.',409)
@@ -291,6 +330,19 @@ export const server = createServer(async (req,res)=>{
       })
       return res.end(svg)
     }
+    const removal=path.match(/^\/api\/folders\/(\d+)\/removal$/)
+    if(removal){
+      const id=Number(removal[1])
+      if(req.method==='GET'){
+        const folder=find.get(id)
+        check(folder?.url===null,'Folder missing',404)
+        const parentName=folder.parent===null?null:find.get(folder.parent).name
+        return json({name:folder.name,parentName,...descendantCounts.get(id),token:removalToken(id)})
+      }
+      check(req.method==='POST','Method not allowed',405)
+      removeFolder(id,await readJSON(req,2048))
+      return json({deleted:id})
+    }
     const suggestion=path==='/api/suggest'
     if(suggestion && req.method==='GET') return json({provider:matchingProvider(),directLookup:directLookupEnabled(),searchProviders:searchProviders()})
     const route = suggestion ? [] : path.match(/^\/api\/items(?:\/(\d+))?$/)
@@ -318,10 +370,22 @@ export const server = createServer(async (req,res)=>{
       return json({deleted:id})
     }
     if(req.method==='PATCH' && id){
-      const {parent,position}=await readJSON(req,2048)
+      const {parent,position,destination}=await readJSON(req,2048)
       const item=find.get(id)
       check(item,'Item missing',404)
       check(parent===item.parent,'Tile moved to another folder. Refresh and try again.',409)
+      if(destination!==undefined){
+        check(position===undefined && Number.isSafeInteger(destination) && destination!==id,'Invalid folder drop')
+        const target=find.get(destination)
+        check(target?.url===null,'Folder missing')
+        check(target.parent===parent,'Folder moved. Refresh and try again.',409)
+        let slot
+        transaction(()=>{
+          db.prepare('UPDATE items SET parent=? WHERE id=?').run(destination,id)
+          slot=placeItem(id,destination)
+        })
+        return json({id,parent:destination,position:slot})
+      }
       check(position!==undefined,'Choose a position')
       transaction(()=>placeItem(id,parent,position))
       return json({id,parent,position})
@@ -345,7 +409,11 @@ export const server = createServer(async (req,res)=>{
     if(id){
       check(item,'Item missing',404)
       check(Boolean(item.url)===Boolean(url),'Cannot change item type')
-      check(item.url || item.parent===parent,'Cannot move folders')
+      if(!item.url && item.parent!==parent){
+        for(let ancestor=parent;ancestor!==null;ancestor=find.get(ancestor).parent){
+          check(ancestor!==id,'Cannot move a folder into itself or its descendants')
+        }
+      }
       transaction(()=>{
         db.prepare('UPDATE items SET name=?,url=?,parent=?,image=?,imageSource=?,backgroundColor=? WHERE id=?').run(name.trim(),url,parent,image,imageSource,backgroundColor,id)
         if(parent!==item.parent || body.position!==undefined) placeItem(id,parent,body.position)

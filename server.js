@@ -1,5 +1,5 @@
 import {planImport} from './public/bookmarks.js'
-import {imageSources,chromeFavicon} from './artwork.js'
+import {imageSources,chromeFavicon,searchProviders} from './artwork.js'
 import {files,iconCatalog,suggest,matchingProvider,directLookupEnabled,matchedImage,logMatchingConfig,logMatching} from './icons.js'
 import {existsSync,createReadStream} from 'node:fs'
 import {createHash,randomUUID} from 'node:crypto'
@@ -292,7 +292,7 @@ export const server = createServer(async (req,res)=>{
       return res.end(svg)
     }
     const suggestion=path==='/api/suggest'
-    if(suggestion && req.method==='GET') return json({provider:matchingProvider(),directLookup:directLookupEnabled()})
+    if(suggestion && req.method==='GET') return json({provider:matchingProvider(),directLookup:directLookupEnabled(),searchProviders:searchProviders()})
     const route = suggestion ? [] : path.match(/^\/api\/items(?:\/(\d+))?$/)
     if(!route){
       const file = path==='/'?'/index.html':path==='/api/docs'?'/docs.html':path
@@ -335,9 +335,11 @@ export const server = createServer(async (req,res)=>{
     if(suggestion){
       check(kind==='link' || (kind==='folder' && !url),'Invalid suggestion kind')
       check(name.trim()||url||image,'Enter a website or name')
-      const {refresh=false}=body
+      const {refresh=false,searchProvider='',searchTerm='',verify=false}=body
+      check(['','brave','serpapi'].includes(searchProvider) && typeof verify==='boolean','Invalid logo options')
+      check(typeof searchTerm==='string' && (!searchTerm || (searchProvider && /^[\p{L}\p{N} &+’-]{1,80}$/u.test(searchTerm))),'Enter a public brand name without a URL')
       check(typeof refresh==='boolean','Invalid refresh option')
-      return json(await suggest({name,url,image,kind,online:body.online===true,refresh},shutdown.signal))
+      return json(await suggest({name,url,image,kind,online:body.online===true,refresh,searchProvider,searchTerm:searchTerm.trim(),verify},shutdown.signal))
     }
     check(parent===null || (Number.isSafeInteger(parent) && find.get(parent)?.url===null),'Folder missing')
     if(id){

@@ -135,3 +135,83 @@ test('website redirects cannot move discovery to another domain',async t=>{
   await assert.rejects(client.get(new URL('https://example.org/')),/blocked_redirect/)
   assert.equal(request.mock.callCount(),1)
 })
+
+test('manual image searches use provider thumbnails, suppress private labels and survive exhausted quota',async t=>{
+  const env=process.env
+  process.env={...env,AI_PROVIDER:'auto',GEMINI_API_KEY:'',OPENAI_API_KEY:'',BRAVE_SEARCH_API_KEY:'brave-key',SERPAPI_API_KEY:'serp-key'}
+  t.after(()=>{process.env=env})
+  const logs=t.mock.method(console,'log',()=>{})
+  t.mock.method(dns,'lookup',async()=>[{address:'1.1.1.1',family:4}])
+  t.mock.method(https,'get',()=>{throw Error('offline fixture')})
+  const bytes=await sharp({create:{width:64,height:64,channels:3,background:'navy'}}).png().toBuffer()
+  const calls=[]
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    calls.push({url,options})
+    const target=new URL(url)
+    if(target.hostname==='api.search.brave.com'){
+      if(target.searchParams.get('q')==='Limit official logo')return new Response(null,{status:429})
+      return Response.json({results:[
+        {thumbnail:{src:'https://127.0.0.1/secret'}},
+        {thumbnail:{src:'https://imgs.search.brave.com.evil.example/secret'}},
+        {thumbnail:{src:'https://imgs.search.brave.com/icon'},properties:{url:'https://other.example/secret'}}
+      ]})
+    }
+    if(target.hostname==='serpapi.com')return Response.json({images_results:[{thumbnail:'https://encrypted-tbn0.gstatic.com/images?q=x'}]})
+    if(['imgs.search.brave.com','encrypted-tbn0.gstatic.com'].includes(target.hostname)){
+      return new Response(bytes,{headers:{'content-type':'image/png'}})
+    }
+    return new Response(null,{status:404})
+  })
+  const args={url:'https://internal.example.org/secret',name:'Sensitive',online:true,searchProvider:'brave'}
+  const first=await suggest(args)
+  assert.equal(first.imageSource,'brave')
+  assert.equal(first.searchStatus,'found')
+  const request=calls.find(c=>c.url.includes('api.search.brave.com'))
+  assert.equal(request.options.headers['X-Subscription-Token'],'brave-key')
+  assert.equal(new URL(request.url).searchParams.get('q'),'example.org official logo')
+  assert.equal((await suggest({...args,searchProvider:'serpapi',searchTerm:'Example'})).imageSource,'serpapi')
+  assert.equal((await suggest({...args,searchTerm:'Limit'})).searchStatus,'rate_limited')
+  assert.doesNotMatch(JSON.stringify(calls),/secret|internal|Sensitive/)
+  assert.doesNotMatch(JSON.stringify(logs.mock.calls),/brave-key|serp-key|Sensitive/)
+  const count=calls.length
+  await suggest({...args,online:false})
+  await suggest({...args,url:'http://nas.local'})
+  process.env.AI_PROVIDER='local'
+  await suggest(args)
+  assert.equal(calls.length,count)
+})
+
+for(const provider of ['gemini','openai']){
+  test(provider+' can rerank a gallery, with no chargeable verification on automatic saves',async t=>{
+    const env=process.env
+    process.env={...env,AI_PROVIDER:provider,OPENAI_API_KEY:'fixture',GEMINI_API_KEY:'fixture'}
+    t.after(()=>{process.env=env})
+    t.mock.method(console,'log',()=>{})
+    const first=await sharp({create:{width:128,height:128,channels:3,background:'red'}}).png().toBuffer()
+    const second=await sharp({create:{width:64,height:64,channels:3,background:'blue'}}).png().toBuffer()
+    let checks=0
+    t.mock.method(globalThis,'fetch',async(url,options)=>{
+      if(options.method!=='POST')return new Response(url.includes('jsdelivr')?first:second,{headers:{'content-type':'image/png'}})
+      const body=JSON.parse(options.body)
+      const inputs=body.contents?.[0].parts || body.input[0].content
+      const verify=inputs.length>1
+      if(verify){
+        assert.equal(inputs.length,3)
+        checks++
+        if(checks===2)return new Response(null,{status:429})
+      }
+      const text=JSON.stringify(verify?{best:2}:{brand:'Example',name:'Example',logoSlug:'example',domain:'example.org',category:'code'})
+      return Response.json(provider==='gemini'?{candidates:[{content:{parts:[{text}]}}]}:{output:[{type:'message',content:[{text}]}]})
+    })
+    const args={name:'Example',verify:true}
+    assert.equal((await suggest(args)).imageSource,'dashboard-icons')
+    assert.equal(checks,0)
+    const result=await suggest({...args,online:true})
+    assert.equal(result.verification,'matched')
+    assert.equal(result.imageSource,'google-favicon')
+    assert.equal(result.alternative.imageSource,'dashboard-icons')
+    const retry=await suggest({...args,online:true,refresh:true})
+    assert.equal(retry.verification,'failed')
+    assert.equal(retry.imageSource,'dashboard-icons')
+  })
+}

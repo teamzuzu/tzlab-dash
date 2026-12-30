@@ -7,7 +7,7 @@ const position={...id,description:'Position on the page, starting at 1.'}
 const name={...string,maxLength:100,description:'Display name, up to 100 characters.'}
 const url={...string,nullable:true,maxLength:4096,description:'HTTP or HTTPS URL. Use null for a folder.'}
 const image={...string,nullable:true,description:'Built-in /icons/{slug}.svg path or PNG, JPEG or WebP data URL.'}
-const imageSource={...string,nullable:true,enum:['library','dashboard-icons','google-favicon','chrome-favicon','duckduckgo','website','website-preview',null],
+const imageSource={...string,nullable:true,enum:['library','dashboard-icons','google-favicon','chrome-favicon','duckduckgo','website','website-preview','brave','serpapi',null],
   description:'Use library for a manual SVG, chrome-favicon for an imported icon, an online source for a matched WebP or null for an upload.'}
 const backgroundColor={...string,nullable:true,pattern:'^#[0-9a-fA-F]{6}$',description:'Link tile colour in #RRGGBB format. Use null for automatic colour.'}
 const fields={name,url,parent,image,imageSource,backgroundColor}
@@ -93,13 +93,17 @@ add(icons,'get','/icons/{slug}.svg','Get an SVG icon',
     parameters:[{in:'path',name:'slug',required:true,description:'Icon slug from GET /api/icons.',schema:{...string,pattern:'^[a-z0-9_-]+$'},example:'local-video'}],errors:[404]})
 add(icons,'get','/api/suggest','Check the matching provider',
   'Checks configuration without contacting a provider or revealing credentials.',
-  response('Active provider.',object({provider:{...string,enum:['local','openai','gemini']},directLookup:{type:'boolean'}}),{provider:'local',directLookup:true}))
+  response('Active provider.',object({provider:{...string,enum:['local','openai','gemini']},directLookup:{type:'boolean'},searchProviders:array(string)}),{provider:'local',directLookup:true,searchProviders:[]}))
 add(icons,'post','/api/suggest','Suggest a name and artwork',
   'Provide a name, URL or raster image. Folders use a category icon and no URL. For an online match, keep the returned image and imageSource together. Otherwise use /icons/{icon}.svg. This does not save a bookmark.',
   response('Suggested artwork.',object({name,icon:string,status:{...string,enum:['offline','direct','ai','unavailable']},provider:string,
     image,imageSource,alternative:object({image,imageSource}),alternatives:array(object({image,imageSource})),
-    cached:{type:'boolean'},lookupReason:string},['name','icon','status']),{name:'Python',icon:'local-python',status:'offline'}),{
-    requestBody:body({type:'object',properties:{online:{type:'boolean',default:false,description:'Allow direct lookup in auto mode without AI keys.'},refresh:{type:'boolean',description:'Bypass cached logo suggestions.'},kind:{...string,enum:['link','folder'],default:'link',description:'Link or folder. Defaults to link.'},name,url,
+    cached:{type:'boolean'},lookupReason:string,searchStatus:string,verification:{...string,enum:['matched','uncertain','failed']}},['name','icon','status']),{name:'Python',icon:'local-python',status:'offline'}),{
+    requestBody:body({type:'object',properties:{
+      searchProvider:{...string,enum:['','brave','serpapi'],description:'Opt-in fallback for manual online logo lookup.'},
+      searchTerm:{...string,maxLength:80,description:'Public brand name to force extra image search.'},
+      verify:{type:'boolean',description:'Allow an additional AI request with the shortlisted thumbnails during online lookup.'},
+      online:{type:'boolean',default:false,description:'Allow direct lookup in auto mode without AI keys.'},refresh:{type:'boolean',description:'Bypass cached logo suggestions.'},kind:{...string,enum:['link','folder'],default:'link',description:'Link or folder. Defaults to link.'},name,url,
       image:{...string,nullable:true,description:'Optional PNG, JPEG or WebP data URL.'}}},{kind:'link',name:'Python',url:'https://python.org'}),
     errors:writeErrors,confirm:'Matching may contact the public website and logo services, send the registered domain, name and image to your AI provider and use paid quota. Continue?'})
 

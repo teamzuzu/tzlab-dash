@@ -2,7 +2,7 @@ import sharp from 'sharp'
 import {publicDomain,siteClient,pageIcons,readLimited} from './discovery.js'
 import {imageInput} from './image-input.js'
 
-export const imageSources=['dashboard-icons','google-favicon','duckduckgo','website','website-preview','chrome-favicon']
+export const imageSources=['dashboard-icons','google-favicon','duckduckgo','website','website-preview','chrome-favicon','brave','serpapi']
 
 // Chrome embeds small PNGs in its export. Ignore malformed icons without
 // failing the bookmark, and never follow ICON_URI or any other supplied URL.
@@ -58,8 +58,47 @@ function similar(a,b){
   return difference/a.length<5
 }
 
+export function searchProviders(){
+  const available=[]
+  if(process.env.BRAVE_SEARCH_API_KEY?.trim()) available.push('brave')
+  if(process.env.SERPAPI_API_KEY?.trim()) available.push('serpapi')
+  return available
+}
+
+// Only fetch provider-hosted thumbnails. Original result URLs are untrusted.
+async function searchThumbnails(provider,query,signal){
+  const brave=provider==='brave'
+  const endpoint=new URL(brave?'https://api.search.brave.com/res/v1/images/search':'https://serpapi.com/search.json')
+  const headers={Accept:'application/json'}
+  if(brave) headers['X-Subscription-Token']=process.env.BRAVE_SEARCH_API_KEY
+  endpoint.search=new URLSearchParams(brave?{q:query,count:10,safesearch:'strict'}:
+    {engine:'google_images',q:query,safe:'active',api_key:process.env.SERPAPI_API_KEY})
+  const response=await fetch(endpoint.href,{headers,signal,redirect:'error'})
+  if(!response.ok){
+    await response.body?.cancel()
+    throw Error(response.status===429?'rate_limited':'search_failed')
+  }
+  const data=JSON.parse(await readLimited(response,2*1024*1024))
+  const results=brave?data.results:(data.images_results??data.image_results)
+  if(!Array.isArray(results)) throw Error('search_failed')
+  const urls=new Set()
+  for(const item of results){
+    const value=brave?item?.thumbnail?.src:item?.thumbnail
+    if(typeof value!=='string' || value.length>4096 || !URL.canParse(value)) continue
+    const url=new URL(value)
+    if(url.protocol!=='https:' || url.port || url.username || url.password) continue
+    const google=/^encrypted-tbn[0-9]\.gstatic\.com$/.test(url.hostname) ||
+      (url.hostname==='serpapi.com' && /^\/searches\/[a-f0-9]+\/images\/[a-f0-9]+\.(jpe?g|png|webp)$/i.test(url.pathname))
+    if(brave?url.hostname==='imgs.search.brave.com':google){
+      urls.add(url.href)
+    }
+    if(urls.size===6) break
+  }
+  return [...urls]
+}
+
 const reasons=new Set(['non_public_address','blocked_url','blocked_redirect','too_large','unsafe_svg'])
-export async function findArtwork({logoSlug,domain},log,signal,bookmarkDomain){
+export async function findArtwork({logoSlug,domain},log,signal,bookmarkDomain,{searchProvider,searchTerm}={}){
   const timeout=AbortSignal.timeout(5000)
   const lookupSignal=signal?AbortSignal.any([signal,timeout]):timeout
   function failed(source,error){
@@ -81,6 +120,7 @@ export async function findArtwork({logoSlug,domain},log,signal,bookmarkDomain){
   if(typeof logoSlug==='string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(logoSlug)){
     jobs.push(remote('dashboard-icons','https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons@main/png/'+logoSlug+'.png',80))
   }
+  let resolved=false
   const site=publicDomain(bookmarkDomain)
   const suggested=publicDomain(domain)
   if(suggested && suggested===domain.toLowerCase() && suggested!==site){
@@ -104,19 +144,47 @@ export async function findArtwork({logoSlug,domain},log,signal,bookmarkDomain){
       return Promise.all(links.filter(link=>link.url.href!==root.href+'favicon.ico').map(link=>
         link.priority===100?load('website-preview',async()=>(await client.get(link.url)).response,-620):icon(link.url)))
     }
-    jobs.push(client.resolve(site).then(()=>Promise.all([
-      remote('google-favicon',google(site),40),
-      remote('duckduckgo','https://icons.duckduckgo.com/ip3/'+site+'.ico',20),
-      icon(new URL('/favicon.ico',root)),
-      discover().catch(error=>{failed('homepage',error);return []})
-    ])).catch(error=>{failed('homepage',error);return []}))
+    jobs.push(client.resolve(site).then(()=>{
+      resolved=true
+      return Promise.all([
+        remote('google-favicon',google(site),40),
+        remote('duckduckgo','https://icons.duckduckgo.com/ip3/'+site+'.ico',20),
+        icon(new URL('/favicon.ico',root)),
+        discover().catch(error=>{failed('homepage',error);return []})
+      ])
+    }).catch(error=>{failed('homepage',error);return []}))
   }
   if(!jobs.length) log({success:false,reason:'no_valid_lookup_terms'})
-  const matches=(await Promise.all(jobs)).flat(2).filter(Boolean).sort((a,b)=>b.score-a.score)
+  const matches=(await Promise.all(jobs)).flat(2).filter(Boolean)
   const unique=[]
-  for(const match of matches){
-    if(!unique.some(item=>similar(item.pixels,match.pixels))) unique.push(match)
-    if(unique.length===6) break
+  function rank(){
+    unique.length=0
+    matches.sort((a,b)=>b.score-a.score)
+    for(const match of matches){
+      if(!unique.some(item=>similar(item.pixels,match.pixels))) unique.push(match)
+      if(unique.length===6) break
+    }
+  }
+  rank()
+  if(searchProvider && !signal?.aborted){
+    let status='skipped'
+    if(!resolved) status='private'
+    else if(!searchProviders().includes(searchProvider)) status='missing_key'
+    else if(searchTerm || unique.filter(item=>item.imageSource!=='website-preview').length<2){
+      const deadline=AbortSignal.timeout(6500)
+      const searchSignal=signal?AbortSignal.any([signal,deadline]):deadline
+      try{
+        const urls=await searchThumbnails(searchProvider,(searchTerm || site)+' official logo',searchSignal)
+        const extra=await Promise.all(urls.map(url=>load(searchProvider,
+          ()=>fetch(url,{signal:searchSignal,redirect:'error'}),searchTerm?160:-90)))
+        matches.push(...extra.filter(Boolean))
+        rank()
+        status=unique.some(item=>item.imageSource===searchProvider)?'found':'no_new_images'
+      }catch(error){
+        status=deadline.aborted?'timeout':error.message==='rate_limited'?'rate_limited':'search_failed'
+      }
+    }
+    log({source:'image-search',provider:searchProvider,status})
   }
   if(matches.length) log({source:'gallery',success:true,matches:matches.length,choices:unique.length})
   return unique.map(({image,imageSource})=>({image,imageSource}))

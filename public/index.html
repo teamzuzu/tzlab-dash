@@ -23,10 +23,26 @@
   </div>
   <div class="settings-switch" role="group" aria-label="Settings section">
     <button id="show-appearance" aria-pressed="true" aria-controls="appearance">Appearance</button>
+    <button aria-pressed="false" aria-controls="logo-settings">Logo lookup</button>
     <button aria-pressed="false" aria-controls="browser-integration">Browser integration</button>
     <button aria-pressed="false" aria-controls="bookmark-import">Import</button>
     <button id="show-database" aria-pressed="false" aria-controls="database">Database</button>
   </div>
+  <form id="logo-settings" hidden>
+    <label for="search-provider">Extra image search</label>
+    <select id="search-provider">
+      <option value="">Off</option>
+      <option value="brave" disabled>Brave Image Search</option>
+      <option value="serpapi" disabled>Google Images via SerpApi</option>
+    </select>
+    <p id="search-config">Checking server configuration…</p>
+    <p>When you click Find logo and get fewer than two matches, search for the public domain. You can also search again with a public brand name.</p>
+    <label class="link-option"><input id="verify-logos" type="checkbox" disabled> Check logos with AI</label>
+    <p id="verify-hint">Checking AI availability…</p>
+    <p>These options apply to this browser. Requests can use paid quota. Automatic saves skip both extras.</p>
+    <p id="logo-error" role="alert"></p>
+    <div class="row"><button id="cancel-logos" type="button">Cancel</button><button id="save-logos">Save preferences</button></div>
+  </form>
   <form id="appearance">
     <label for="dashboard-title">Dashboard title</label>
     <input id="dashboard-title" required maxlength="80" placeholder="TZLab Dash">
@@ -149,8 +165,14 @@
     <label id="custom-colour" title="Custom colour"><input type="color" id="tile-colour" aria-label="Custom tile background colour" value="#37669a"></label>
   </div>
 </div>
-<div class="row"><div id="tile-preview" hidden></div><button type="button" id="clear" hidden>Clear image</button></div>
+<div class="row"><div id="tile-preview" hidden></div><button type="button" id="cutout" hidden>Remove background</button><button type="button" id="clear" hidden>Clear image</button></div>
 <div id="logo-gallery" role="group" aria-label="Logo choices" hidden></div>
+<details id="more-logos" hidden>
+  <summary>Search again by brand</summary>
+  <label for="search-brand">Public brand name</label>
+  <div class="row"><input id="search-brand" maxlength="80" placeholder="e.g. TxODDS"><button type="button" id="search-again">Search</button></div>
+  <small id="search-disclosure"></small>
+</details>
 <button type="button" id="suggest">✦ Find logo and suggest name</button><small id="hint" role="status"></small><p id="error" role="alert"></p>
 <div class="row"><button type="button" id="remove">Delete</button><button id="save">Save</button></div>
 </form></dialog>

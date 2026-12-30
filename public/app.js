@@ -4,7 +4,7 @@ const $=selector=>document.querySelector(selector)
 const el=(tag,cls='',text='')=>Object.assign(document.createElement(tag),{className:cls,textContent:text})
 const dialog=$('#editor'), title=$('#title'), url=$('#url'), search=$('#search')
 let items=[],editing,folder,image,imageSource,backgroundColor=null,version=0
-const sourceNames={'chrome-favicon':'Chrome export','dashboard-icons':'Dashboard Icons','google-favicon':'Google favicon',
+const sourceNames={brave:'Brave Images',serpapi:'Google Images','chrome-favicon':'Chrome export','dashboard-icons':'Dashboard Icons','google-favicon':'Google favicon',
   duckduckgo:'DuckDuckGo favicon',website:'Website logo','website-preview':'Website preview',library:'Icon library'}
 const providerNames={gemini:'Google Gemini',openai:'OpenAI'}
 const localHint='Matching runs locally.'
@@ -228,10 +228,104 @@ function setColour(colour){
 }
 $('#auto-colour').onclick=()=>setColour(null)
 colourPicker.oninput=()=>setColour(colourPicker.value)
+const searchProvider=$('#search-provider'), verification=$('#verify-logos')
+const preferenceKey='tzlab.logoPreferences'
+let preferences={},availableSearch=[],canVerify=false
+try{preferences=JSON.parse(localStorage.getItem(preferenceKey)) || {}}catch{}
+function logoOptions(){
+  return {searchProvider:availableSearch.includes(preferences.searchProvider)?preferences.searchProvider:'',
+    verify:canVerify && preferences.verify===true}
+}
+function resetLogoSettings(){
+  const options=logoOptions()
+  searchProvider.value=options.searchProvider
+  verification.disabled=!canVerify
+  verification.checked=options.verify
+  $('#logo-error').textContent=''
+}
+$('#logo-settings').onsubmit=e=>{
+  e.preventDefault()
+  const value={searchProvider:searchProvider.value,verify:verification.checked}
+  try{localStorage.setItem(preferenceKey,JSON.stringify(value))}
+  catch{return $('#logo-error').textContent='Enable browser storage to save these preferences.'}
+  preferences=value
+  settings.close()
+}
+$('#cancel-logos').onclick=()=>settings.close()
+const cutout=$('#cutout')
+let originalLogo
+function updateLogoTools(){
+  originalLogo=null
+  cutout.textContent='Remove background'
+  cutout.hidden=!image?.startsWith('data:image/')
+  const provider=logoOptions().searchProvider
+  $('#more-logos').hidden=folder || !provider || (image && !imageSource && image.startsWith('data:'))
+  $('#search-disclosure').textContent=provider?'Sends this name to '+sourceNames[provider]+'. Do not enter private details.':''
+}
+
+// Remove a uniform matte only where it touches an edge. Preserve enclosed lettering.
+function clearMatte({data,width,height}){
+  const last=width*height-1
+  const corners=[0,width-1,last-width+1,last].map(i=>data.slice(i*4,i*4+4))
+  const near=(p,q)=>Math.abs(p[0]-q[0])<=32 && Math.abs(p[1]-q[1])<=32 && Math.abs(p[2]-q[2])<=32
+  const colour=corners.find(p=>p[3]>240 && corners.filter(q=>q[3]>240 && near(p,q)).length>=3)
+  if(!colour)return false
+  const queue=[]
+  function add(i){
+    const n=i*4
+    if(data[n+3] && near(data.subarray(n,n+3),colour)){
+      data[n+3]=0
+      queue.push(i)
+    }
+  }
+  for(let x=0;x<width;x++){add(x);add(last-x)}
+  for(let y=0;y<height;y++){add(y*width);add((y+1)*width-1)}
+  for(let n=0;n<queue.length;n++){
+    const i=queue[n]
+    if(i%width)add(i-1)
+    if((i+1)%width)add(i+1)
+    if(i>=width)add(i-width)
+    if(i+width<=last)add(i+width)
+  }
+  return queue.length>0 && data.some((v,i)=>i%4===3 && v>128)
+}
+cutout.onclick=async()=>{
+  invalidate()
+  if(originalLogo){
+    image=originalLogo.image
+    imageSource=originalLogo.imageSource
+    updateLogoTools()
+    previewTile()
+    return
+  }
+  const token=version
+  const img=new Image()
+  img.src=image
+  try{
+    await img.decode()
+    if(token!==version)return
+    const canvas=el('canvas')
+    const scale=Math.min(1,256/Math.max(img.naturalWidth,img.naturalHeight))
+    canvas.width=Math.max(1,Math.round(img.naturalWidth*scale))
+    canvas.height=Math.max(1,Math.round(img.naturalHeight*scale))
+    const ctx=canvas.getContext('2d')
+    ctx.drawImage(img,0,0,canvas.width,canvas.height)
+    const pixels=ctx.getImageData(0,0,canvas.width,canvas.height)
+    if(!clearMatte(pixels))return $('#hint').textContent='No solid background detected. Original kept.'
+    ctx.putImageData(pixels,0,0)
+    originalLogo={image,imageSource}
+    image=canvas.toDataURL('image/webp',.96)
+    if(imageSource && !image.startsWith('data:image/webp')) imageSource=null
+    cutout.textContent='Undo removal'
+    previewTile()
+    $('#hint').textContent='Check the edges before saving. Undo restores the original.'
+  }catch{if(token===version) $('#hint').textContent='Unable to process this image.'}
+}
 const gallery=$('#logo-gallery')
 function showImage(value,source=null,choices=[]){
   image=value
   imageSource=source
+  updateLogoTools()
   $('#clear').hidden=!image
   previewTile()
   gallery.replaceChildren()
@@ -251,6 +345,7 @@ function showImage(value,source=null,choices=[]){
       invalidate()
       image=choice.image
       imageSource=choice.imageSource
+      updateLogoTools()
       for(const option of gallery.children) option.setAttribute('aria-pressed',String(option===button))
       previewTile()
       $('#hint').textContent=button.title
@@ -264,6 +359,7 @@ function setType(value){
     else if(imageSource || image?.startsWith('/icons/')) showImage(null)
   }
   folder=Boolean(value)
+  updateLogoTools()
   $('#suggest').textContent=folder?'✦ Suggest folder icon':'✦ Find logo and suggest name'
   title.placeholder=folder?'Folder name':'Bookmark name'
   $('#folder').classList.toggle('active',folder)
@@ -284,7 +380,7 @@ function folderPath(item){
 }
 function invalidate(){
   version++
-  $('#save').disabled=$('#suggest').disabled=false
+  $('#search-again').disabled=$('#save').disabled=$('#suggest').disabled=false
   $('#hint').textContent=folder?folderHint:matchingHint
   $('#error').textContent=''
 }
@@ -302,6 +398,7 @@ $('#parent').onchange=()=>{if(editing)updatePosition()}
 function openForm(item){
   editing=item
   $('#editor form').reset()
+  $('#more-logos').open=false
   if(!item || item.url){
     const folders=items.filter(i=>!i.url).map(i=>new Option(folderPath(i),i.id))
     $('#parent').replaceChildren(new Option('Home',''),...folders)
@@ -325,14 +422,15 @@ function address(){
   const v=url.value.trim()
   return folder||!v?null:/^https?:\/\//i.test(v)?v:'https://'+v
 }
-async function suggest(filename='',online=false,refresh=false){
+async function suggest(filename='',online=false,refresh=false,searchTerm=''){
   invalidate()
   const token=version
-  $('#suggest').disabled=$('#save').disabled=true
+  $('#search-again').disabled=$('#suggest').disabled=$('#save').disabled=true
   $('#hint').textContent='Finding a match…'
   const upload=!imageSource && image?.startsWith('data:')?image:null
   try{
-    const result=await api('suggest','POST',{kind:folder?'folder':'link',name:title.value,url:address(),image:upload,online,refresh})
+    const options=online && !folder && !upload?logoOptions():{}
+    const result=await api('suggest','POST',{...options,searchTerm,kind:folder?'folder':'link',name:title.value,url:address(),image:upload,online,refresh})
     if(token!==version)return
     if(!title.value.trim()) title.value=result.name||filename
     const provider=providerNames[result.provider]
@@ -362,6 +460,13 @@ async function suggest(filename='',online=false,refresh=false){
         unavailable:provider+' unavailable. Used local matching.'
       }[result.status]
     }
+    const searchMessages={missing_key:'Search key unavailable.',private:'Search needs a public website.',
+      search_failed:'Image search failed.',rate_limited:'Image search quota reached.',timeout:'Image search timed out.',
+      no_new_images:'No additional logos found.',found:'Image search added choices.'}
+    const verificationMessages={matched:'AI selected the first logo.',uncertain:'AI could not confirm a match.',failed:'AI check failed. Original ranking kept.'}
+    for(const note of [searchMessages[result.searchStatus],verificationMessages[result.verification]]){
+      if(note) $('#hint').textContent+=' '+note
+    }
     if(result.lookupReason){
       const detail={timeout:'Lookup timed out.',non_public_address:'Website lookup skipped for a private address.',
         too_small:'Icons were too small.',invalid_image:'The returned image was unusable.',
@@ -372,7 +477,7 @@ async function suggest(filename='',online=false,refresh=false){
   }catch(e){
     if(token===version) $('#hint').textContent=e.message
   }finally{
-    if(token===version) $('#suggest').disabled=$('#save').disabled=false
+    if(token===version) $('#search-again').disabled=$('#suggest').disabled=$('#save').disabled=false
   }
 }
 $('#upload').onclick=()=>$('#file').click()
@@ -381,7 +486,7 @@ $('#file').onchange=async e=>{
   if(!file)return
   invalidate()
   const token=version
-  $('#save').disabled=$('#suggest').disabled=true
+  $('#search-again').disabled=$('#save').disabled=$('#suggest').disabled=true
   try{
     const bitmap=await createImageBitmap(file)
     if(token!==version)return
@@ -396,11 +501,19 @@ $('#file').onchange=async e=>{
       await suggest(file.name.replace(/\.[^.]+$/,'').replace(/[-_]+/g,' ').slice(0,100))
     }
   }catch{ $('#error').textContent='Choose a valid raster image.' }
-  finally{if(token===version) $('#save').disabled=$('#suggest').disabled=false}
+  finally{if(token===version) $('#search-again').disabled=$('#save').disabled=$('#suggest').disabled=false}
 }
 $('#clear').onclick=()=>{invalidate();showImage(null);$('#file').value=''}
 $('#link').onclick=()=>{setType(false);invalidate()}
 $('#folder').onclick=()=>{setType(true);invalidate()}
+$('#search-again').onclick=()=>{
+  const term=$('#search-brand').value.trim()
+  if(!term || !address())return $('#error').textContent='Enter a website and a public brand name.'
+  suggest('',true,true,term)
+}
+$('#search-brand').onkeydown=e=>{
+  if(e.key==='Enter'){e.preventDefault();$('#search-again').click()}
+}
 $('#suggest').onclick=()=>suggest('',true,Boolean(imageSource && imageSource!=='library'))
 dialog.onclose=invalidate
 $('#close').onclick=()=>dialog.close()
@@ -409,7 +522,8 @@ title.oninput=()=>{invalidate();previewTile()}
 url.oninput=()=>{
   invalidate()
   if(!editing && imageSource && imageSource!=='library') showImage(null)
-  else showImage(image,imageSource)
+  else if(!originalLogo)showImage(image,imageSource)
+  else previewTile()
 }
 $('#editor form').onsubmit=async e=>{
   e.preventDefault()
@@ -450,7 +564,20 @@ $('#remove').onclick=async()=>{
 }
 search.oninput=render
 window.onhashchange=render
-api('suggest').then(({provider,directLookup})=>{
+api('suggest').then(({provider,directLookup,searchProviders=[]})=>{
+  canVerify=provider!=='local'
+  availableSearch=canVerify || directLookup?searchProviders:[]
+  for(const option of searchProvider.options){
+    if(option.value) option.disabled=!availableSearch.includes(option.value)
+  }
+  const missing=[]
+  if(!availableSearch.includes('brave')) missing.push('BRAVE_SEARCH_API_KEY')
+  if(!availableSearch.includes('serpapi')) missing.push('SERPAPI_API_KEY')
+  $('#search-config').textContent=!canVerify && !directLookup?'Online matching is disabled on this server.':
+    missing.length?'To enable unavailable providers, configure '+missing.join(' or ')+' on the server.':'Both providers are configured.'
+  $('#verify-hint').textContent=canVerify?'Send up to six logo thumbnails to '+providerNames[provider]+' in an extra request to select the best match.':'Configure Gemini or OpenAI on the server to enable visual checks.'
+  resetLogoSettings()
+  if(!originalLogo) updateLogoTools()
   const hint=$('#hint')
   const previous=folder?folderHint:matchingHint
   folderHint=provider==='local'?localHint:providerNames[provider]+' can suggest a category from the folder name or upload when needed.'
@@ -671,10 +798,12 @@ function resetReview(){
 }
 function busySettings(busy){
   for(const control of settings.querySelectorAll('button,input,select')) control.disabled=busy
+  verification.disabled=busy || !canVerify
   if(!busy && !importPreview.hidden) previewImport()
 }
 $('#settings').onclick=()=>{
   resetAppearance()
+  resetLogoSettings()
   showSettingsSection('appearance')
   resetReview()
   const links=items?.filter(item=>item.url).length

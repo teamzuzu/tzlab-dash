@@ -64,7 +64,7 @@ form input{margin-top:6px;font-weight:400}
 .placement{display:flex;gap:12px}
 .placement label{flex:1;min-width:0}
 #destination:not([hidden])+#placement{flex:0 0 105px}
-.placement select,:where(#browser-choice){display:block;width:100%;margin-top:6px;padding:10px;border:1px solid #cad6e2;border-radius:10px;background:white;font:400 15px system-ui;color:inherit}
+.placement select,:where(#browser-choice,#search-provider){display:block;width:100%;margin-top:6px;padding:10px;border:1px solid #cad6e2;border-radius:10px;background:white;font:400 15px system-ui;color:inherit}
 #browser-choice{margin-bottom:16px}
 #ios-setup ol{padding-left:20px;font-size:14px;line-height:1.5}
 #ios-setup li{margin-bottom:10px}
@@ -81,7 +81,16 @@ form input{margin-top:6px;font-weight:400}
 #logo-gallery button:hover{border-color:#3983dc}
 #logo-gallery button[aria-pressed=true]{outline:2px solid var(--accent,#275e96);outline-offset:1px}
 #logo-gallery img{width:100%;height:38px;object-fit:contain}
-#clear{padding:6px;font-size:13px}
+#clear,#cutout{padding:6px;font-size:13px}
+#cutout,#more-logos summary{color:var(--accent,#1258ad)}
+#more-logos{font-size:14px;margin-top:10px}
+#more-logos summary{cursor:pointer;font-weight:600}
+#more-logos .row{gap:8px;margin-bottom:6px}
+#search-again,#save-logos{background:#153759;color:white}
+#logo-error:empty{display:none}
+#logo-settings .link-option input{margin:0}
+#logo-gallery img[src^="/icons/local-light-"]{background:#18395d}
+@media(max-width:400px){#editor .row:has(#cutout:not([hidden])){flex-wrap:wrap}}
 #suggest{color:#1258ad;background:#e8f2ff;width:100%;margin:10px 0}
 [hidden]{display:none!important}
 @media(hover:none){.edit{opacity:.8}}

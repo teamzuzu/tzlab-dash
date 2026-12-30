@@ -156,9 +156,9 @@ form input{margin-top:6px;font-weight:400}
 .brand svg{flex-shrink:0}
 #brand-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:690px){.brand{max-width:none;flex:1}}
-.settings-switch{display:flex;gap:4px;padding:4px;background:#edf3fa;border-radius:14px;margin:16px 0 20px}
+.settings-switch{display:flex;flex-wrap:wrap;gap:4px;padding:4px;background:#edf3fa;border-radius:14px;margin:16px 0 20px}
 .settings-switch button{flex:auto;padding:9px 6px;font-size:14px}
-@media(max-width:440px){.settings-switch{flex-direction:column}}
+@media(max-width:480px){.settings-switch{display:grid;grid-template-columns:1fr 1fr}}
 .settings-switch [aria-pressed=true]{background:white;box-shadow:0 1px 3px #18305026}
 #tiles-per-row{display:block}
 #appearance label[for=tiles-per-row]{display:block;margin-top:16px}
@@ -235,3 +235,21 @@ body,.theme-preview{background-image:linear-gradient(#83ccf8,#d5edff 53%,#ffe2bf
   #editor form input:not(#tile-colour),.placement select{padding:8px 10px;margin-top:4px}
   #editor #tile-colours{margin:10px 0}
 }
+
+#bookmark-import input[type=file]{padding:8px;font-size:14px}
+#import-preview{margin-top:16px}
+#import-parent,#import-folder{width:100%;padding:9px;margin-top:6px;border:1px solid var(--line,#cad6e2);border-radius:10px;font:inherit;color:inherit;background:var(--surface,white)}
+#import-preview .row{margin-top:12px;flex-wrap:wrap}
+#settings-panel #import-preview .row button{color:var(--accent,#246bb5);padding:9px}
+#import-tree{max-height:30vh;overflow:auto;border:1px solid var(--line,#cad6e2);border-radius:10px;padding:6px;font-size:14px}
+#import-tree summary{cursor:pointer;font-weight:600;white-space:nowrap}
+#import-tree details>div{margin-left:16px;border-left:1px solid var(--line,#cad6e2)}
+#import-tree label{display:flex;gap:8px;align-items:center;cursor:pointer;padding:6px;border-radius:6px}
+#import-tree summary label{display:inline-flex;vertical-align:middle;max-width:92%}
+#import-tree label:hover{background:var(--raised,#edf3fa)}
+#import-tree input{width:16px;height:16px;flex:none;margin:0;accent-color:var(--accent,#246bb5)}
+#import-tree span,#import-tree small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#import-tree small{color:var(--muted,#52677e)}
+#import-save{background:var(--accent,#153759);color:var(--surface,white);width:100%}
+#settings-panel #import-save:disabled{cursor:default}
+#import-progress{width:100%;margin-top:12px}

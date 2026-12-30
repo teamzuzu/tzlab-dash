@@ -274,3 +274,48 @@ test('link backgrounds persist through edits and backups and can be reset to aut
   assert.deepEqual((await items()).find(i=>i.id===link.id),moved)
   assert.equal((await (await save(moved,null)).json()).backgroundColor,null)
 })
+
+test('bookmark import preserves paths, skips duplicates and rejects invalid batches atomically',async()=>{
+  const destination=await add({name:'Import destination'})
+  const existing=await add({name:'Existing',url:'https://existing.example'})
+  const before=await items()
+  const post=(entries,options={})=>fetch(base+'bookmarks/import',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({entries,parent:destination.id,...options})})
+  const link={name:'GitHub',url:'https://github.com/import-test'}
+  const duplicate={name:'Duplicate',url:existing.url+'/'}
+  for(const invalid of [{name:'Unsafe',url:'javascript:alert(1)'},{name:'Broken',children:[]},null]){
+    assert.equal((await post([link,invalid])).status,400)
+  }
+  assert.equal((await post([link],{parent:existing.id})).status,400)
+  assert.equal((await post([link],{skipDuplicates:'false'})).status,400)
+  assert.deepEqual(await items(),before)
+  const entries=[{name:'Work',children:[{name:'Code',children:[link]},link]},
+    {name:'Empty after deduplication',children:[duplicate]}]
+  assert.deepEqual(await (await post(entries)).json(),{links:1,folders:2,duplicates:2})
+  const after=await items()
+  assert.deepEqual(after.slice(0,before.length),before)
+  const [work,code,bookmark]=after.slice(before.length)
+  assert.equal(work.parent,destination.id)
+  assert.equal(code.parent,work.id)
+  assert.equal(bookmark.parent,code.id)
+  assert.equal(bookmark.url,link.url)
+  assert.ok(bookmark.matchedImage)
+  assert.deepEqual(await (await post(entries)).json(),{links:0,folders:0,duplicates:3})
+  assert.deepEqual(await (await post(entries,{skipDuplicates:false})).json(),{links:3,folders:3,duplicates:0})
+})
+
+test('Chrome import stores small embedded PNGs and ignores corrupt or remote icons',async()=>{
+  const {default:sharp}=await import('sharp')
+  const png=await sharp({create:{width:16,height:16,channels:4,background:'blue'}}).png().toBuffer()
+  const icons=['data:image/png;base64,'+png.toString('base64'),'data:image/png;base64,iVBORw0KGgoAAAAA','https://invalid.example/icon.png']
+  const entries=icons.map((favicon,i)=>({name:'Test '+i,url:'https://import.example/'+i,favicon}))
+  const result=await fetch(base+'bookmarks/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entries})})
+  assert.equal(result.status,200)
+  const [saved,bad,remote]=(await items()).slice(-3)
+  assert.equal(saved.imageSource,'chrome-favicon')
+  assert.match(saved.image,/^data:image\/webp;base64,/)
+  assert.equal(saved.matchedImage,undefined)
+  assert.equal(bad.image,null)
+  assert.equal(remote.image,null)
+  assert.equal((await preview(await backup())).links,(await items()).filter(i=>i.url).length)
+})

@@ -1,9 +1,10 @@
+import {parseBookmarks,planImport} from './bookmarks.js'
 import {sites} from './sites.js'
 const $=selector=>document.querySelector(selector)
 const el=(tag,cls='',text='')=>Object.assign(document.createElement(tag),{className:cls,textContent:text})
 const dialog=$('#editor'), title=$('#title'), url=$('#url'), search=$('#search')
 let items=[],editing,folder,image,imageSource,alternative,backgroundColor=null,version=0
-const sourceNames={'dashboard-icons':'Dashboard Icons','google-favicon':'Google favicon'}
+const sourceNames={'chrome-favicon':'Chrome export','dashboard-icons':'Dashboard Icons','google-favicon':'Google favicon'}
 const providerNames={gemini:'Google Gemini',openai:'OpenAI'}
 const localHint='Matching runs locally.'
 let folderHint='Suggestions may send the folder name and any upload to the configured AI provider.'
@@ -307,30 +308,33 @@ function address(){
   const v=url.value.trim()
   return folder||!v?null:/^https?:\/\//i.test(v)?v:'https://'+v
 }
-async function suggest(filename=''){
+async function suggest(filename='',online=false){
   invalidate()
   const token=version
   $('#suggest').disabled=$('#save').disabled=true
   $('#hint').textContent='Finding a match…'
   const upload=!imageSource && image?.startsWith('data:')?image:null
   try{
-    const result=await api('suggest','POST',{kind:folder?'folder':'link',name:title.value,url:address(),image:upload})
+    const result=await api('suggest','POST',{online,kind:folder?'folder':'link',name:title.value,url:address(),image:upload})
     if(token!==version)return
     if(!title.value.trim()) title.value=result.name||filename
     const provider=providerNames[result.provider]
     if(result.image && !upload){
       showImage(result.image,result.imageSource,result.alternative)
-      $('#hint').textContent=provider+' · Logo from '+sourceNames[result.imageSource]
+      $('#hint').textContent=(provider?provider+' · ':'')+'Logo from '+sourceNames[result.imageSource]
     }else if(upload){
       $('#hint').textContent=result.status==='ai'?provider+' suggestion · Kept your upload.':'Kept your upload. Used local matching.'
     }else if(folder){
       showImage('/icons/'+result.icon+'.svg')
       $('#hint').textContent=result.status==='unavailable'?provider+' unavailable. Used a local folder icon.':'Folder icon suggested.'
-    }else if(imageSource && imageSource!=='library'){
+    }else if(editing && !image && result.icon==='local-tzlab-dash'){
+      $('#hint').textContent='No matching logo found. Keeping the current tile.'
+    }else if(imageSource && (imageSource!=='library' || result.icon==='local-tzlab-dash')){
       $('#hint').textContent='No new logo found. Kept the existing image.'
     }else{
       showImage('/icons/'+result.icon+'.svg')
-      $('#hint').textContent={
+      $('#hint').textContent=result.icon==='local-tzlab-dash'?'No matching logo found. Showing the TZLab Dash logo.':{
+        direct:'No online logo found. Showing a local match.',
         ai:provider+' found no usable online logo. Showing a local icon.',
         offline:'Local match',
         unavailable:provider+' unavailable. Used local matching.'
@@ -368,7 +372,7 @@ $('#file').onchange=async e=>{
 $('#clear').onclick=()=>{invalidate();showImage(null);$('#file').value=''}
 $('#link').onclick=()=>{setType(false);invalidate()}
 $('#folder').onclick=()=>{setType(true);invalidate()}
-$('#suggest').onclick=()=>suggest()
+$('#suggest').onclick=()=>suggest('',true)
 dialog.onclose=invalidate
 $('#close').onclick=()=>dialog.close()
 $('#add').onclick=()=>openForm()
@@ -412,11 +416,12 @@ $('#remove').onclick=async()=>{
 }
 search.oninput=render
 window.onhashchange=render
-api('suggest').then(({provider})=>{
+api('suggest').then(({provider,directLookup})=>{
   const hint=$('#hint')
   const previous=folder?folderHint:matchingHint
   folderHint=provider==='local'?localHint:providerNames[provider]+' can suggest a category from the folder name or upload when needed.'
-  matchingHint=provider==='local'?localHint:
+  matchingHint=directLookup?'Find logo checks Dashboard Icons via jsDelivr and Google favicons using the registered domain.':
+    provider==='local'?localHint:
     providerNames[provider]+' receives the hostname, name and any upload. Logo lookup uses jsDelivr and Google.'
   if(hint.textContent===previous) hint.textContent=folder?folderHint:matchingHint
 }).catch(()=>{}) // Keep the generic disclosure if the provider lookup fails.
@@ -632,7 +637,8 @@ function resetReview(){
   backupStatus('')
 }
 function busySettings(busy){
-  for(const control of settings.querySelectorAll('button,input')) control.disabled=busy
+  for(const control of settings.querySelectorAll('button,input,select')) control.disabled=busy
+  if(!busy && !importPreview.hidden) previewImport()
 }
 $('#settings').onclick=()=>{
   resetAppearance()
@@ -706,6 +712,7 @@ $('#restore').onclick=async()=>{
   backupStatus('Restoring dashboard…')
   try{
     const restored=await sendBackup('import')
+    resetImport()
     savedAppearance=restored.appearance
     resetAppearance()
     resetReview()
@@ -718,4 +725,123 @@ $('#restore').onclick=async()=>{
     resetReview()
     backupStatus(e.message,true)
   }finally{busySettings(false)}
+}
+
+const importFile=$('#import-file'), importPreview=$('#import-preview'), importTree=$('#import-tree')
+const importParent=$('#import-parent'), importFolder=$('#import-folder'), importSkip=$('#import-skip')
+const importSave=$('#import-save'), importStatus=$('#import-status')
+let importRows=[],ignoredLinks=0
+function resetImport(){
+  importRows=[]
+  importFile.value=importFolder.value=importStatus.textContent=''
+  importSkip.checked=true
+  importPreview.hidden=true
+  importTree.replaceChildren()
+}
+settings.onclose=resetImport
+
+function selectRows(rows,checked){
+  for(const row of rows){
+    row.box.checked=checked
+    if(row.children) selectRows(row.children,checked)
+  }
+  previewImport()
+}
+function drawRows(entries,container){
+  return entries.map(entry=>{
+    const box=el('input'), label=el('label'), row={box,entry}
+    box.type='checkbox'
+    box.checked=true
+    label.append(box,el('span','',entry.name))
+    if(entry.children){
+      const details=el('details'), summary=el('summary'), group=el('div')
+      details.open=container===importTree
+      summary.append(label)
+      details.append(summary,group)
+      container.append(details)
+      row.children=drawRows(entry.children,group)
+      box.onchange=()=>selectRows(row.children,box.checked)
+    }else{
+      label.title=entry.url
+      label.lastChild.append(el('small','',entry.url))
+      container.append(label)
+      box.onchange=previewImport
+    }
+    return row
+  })
+}
+function selectedRows(rows){
+  const entries=[]
+  for(const {box,entry,children} of rows){
+    if(children){
+      const selected=selectedRows(children)
+      box.checked=children.every(row=>row.box.checked)
+      box.indeterminate=selected.length>0 && !box.checked
+      if(selected.length) entries.push({name:entry.name,children:selected})
+    }else if(box.checked) entries.push(entry)
+  }
+  return entries
+}
+function importRequest(){
+  let entries=selectedRows(importRows)
+  const name=importFolder.value.trim()
+  if(name && entries.length) entries=[{name,children:entries}]
+  return {entries,parent:Number(importParent.value)||null,skipDuplicates:importSkip.checked}
+}
+function importSummary(result){
+  const parts=[counts(result)]
+  if(result.duplicates) parts.push(result.duplicates+(result.duplicates===1?' duplicate skipped':' duplicates skipped'))
+  if(ignoredLinks) parts.push(ignoredLinks+(ignoredLinks===1?' unsupported link ignored':' unsupported links ignored'))
+  return parts.join(' · ')
+}
+function previewImport(){
+  const {entries,skipDuplicates}=importRequest()
+  const plan=planImport(entries,items,skipDuplicates)
+  $('#import-count').textContent=importSummary(plan.counts)
+  importSave.disabled=!plan.counts.links
+}
+function importBusy(busy,message=''){
+  $('#import-progress').hidden=!busy
+  if(busy) importStatus.textContent=message
+  busySettings(busy)
+}
+$('#import-select').onclick=()=>selectRows(importRows,true)
+$('#import-clear').onclick=()=>selectRows(importRows,false)
+importSkip.onchange=importFolder.oninput=previewImport
+importFile.onchange=async()=>{
+  const file=importFile.files[0]
+  if(!file) return resetImport()
+  importRows=[]
+  importPreview.hidden=true
+  importTree.replaceChildren()
+  importBusy(true,'Reading bookmarks…')
+  try{
+    if(file.size>32*1024*1024) throw Error('Choose an HTML file up to 32 MiB.')
+    const parsed=parseBookmarks(await file.text())
+    ignoredLinks=parsed.ignored
+    importRows=drawRows(parsed.entries,importTree)
+    const folders=items.filter(i=>!i.url).map(i=>new Option(folderPath(i),i.id))
+    importParent.replaceChildren(new Option('Home',''),...folders)
+    importParent.value=current()??''
+    importPreview.hidden=false
+    importStatus.textContent=''
+  }catch(e){
+    importFile.value=''
+    importStatus.textContent=e.message
+  }finally{importBusy(false)}
+}
+importSave.onclick=async()=>{
+  const request=importRequest()
+  importBusy(true,'Saving bookmarks…')
+  try{
+    const result=await api('bookmarks/import','POST',request)
+    resetImport()
+    resetReview()
+    importStatus.textContent='Imported '+importSummary(result)+'.'
+    if(await refresh()){
+      const links=items.filter(item=>item.url).length
+      $('#database-count').textContent=counts({links,folders:items.length-links})
+    }else importStatus.textContent+=' Reload to see your bookmarks.'
+  }catch(e){importStatus.textContent=e.message}
+  finally{importBusy(false)}
 }

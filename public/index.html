@@ -24,6 +24,7 @@
   <div class="settings-switch" role="group" aria-label="Settings section">
     <button id="show-appearance" aria-pressed="true" aria-controls="appearance">Appearance</button>
     <button aria-pressed="false" aria-controls="browser-integration">Browser integration</button>
+    <button aria-pressed="false" aria-controls="bookmark-import">Import</button>
     <button id="show-database" aria-pressed="false" aria-controls="database">Database</button>
   </div>
   <form id="appearance">
@@ -79,6 +80,23 @@
       </ol>
       <p>In Safari, tap Share and choose your shortcut. Review the draft and tap Save.</p>
     </div>
+  </section>
+  <section id="bookmark-import" hidden>
+    <h3>Import bookmarks</h3>
+    <p>In Chrome, open Bookmark Manager and choose ⋮ → Export bookmarks. Select the HTML file here to preview it.</p>
+    <input type="file" id="import-file" accept=".html,.htm,text/html" aria-label="Bookmarks HTML file">
+    <div id="import-preview" hidden>
+      <label for="import-parent">Import into</label>
+      <select id="import-parent"></select>
+      <input id="import-folder" placeholder="New folder name (optional)" aria-label="New folder name (optional)" maxlength="100">
+      <label class="link-option"><input type="checkbox" id="import-skip" checked> Skip duplicate URLs across the dashboard</label>
+      <div class="row"><strong>Bookmarks</strong><button id="import-select">Select all</button><button id="import-clear">Clear all</button></div>
+      <div id="import-tree"></div>
+      <p id="import-count" aria-live="polite"></p>
+      <button id="import-save">Import selected</button>
+    </div>
+    <progress id="import-progress" aria-label="Import progress" hidden></progress>
+    <p id="import-status" role="status"></p>
   </section>
   <section id="database" aria-labelledby="database-title" hidden>
     <div class="database-summary">

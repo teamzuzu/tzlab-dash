@@ -7,8 +7,8 @@ const position={...id,description:'Position on the page, starting at 1.'}
 const name={...string,maxLength:100,description:'Display name, up to 100 characters.'}
 const url={...string,nullable:true,maxLength:4096,description:'HTTP or HTTPS URL. Use null for a folder.'}
 const image={...string,nullable:true,description:'Built-in /icons/{slug}.svg path or PNG, JPEG or WebP data URL.'}
-const imageSource={...string,nullable:true,enum:['library','dashboard-icons','google-favicon',null],
-  description:'Use library for a manual SVG, an online source for a matched WebP or null for an upload.'}
+const imageSource={...string,nullable:true,enum:['library','dashboard-icons','google-favicon','chrome-favicon',null],
+  description:'Use library for a manual SVG, chrome-favicon for an imported icon, an online source for a matched WebP or null for an upload.'}
 const backgroundColor={...string,nullable:true,pattern:'^#[0-9a-fA-F]{6}$',description:'Link tile colour in #RRGGBB format. Use null for automatic colour.'}
 const fields={name,url,parent,image,imageSource,backgroundColor}
 const object=(properties,required=Object.keys(properties))=>({type:'object',properties,required})
@@ -47,6 +47,17 @@ function add(tag,method,path,summary,description,result,{requestBody,parameters,
 }
 const writeErrors=[400,403,413,415]
 const bookmarks='Bookmarks & folders'
+const bookmarkEntry={$ref:'#/components/schemas/BookmarkEntry'}
+docs.components={schemas:{BookmarkEntry:{oneOf:[
+  object({name,url:{...url,nullable:false},favicon:{...string,maxLength:131072,description:'Optional embedded PNG data URL.'}},['name','url']),
+  object({name,children:array(bookmarkEntry)})
+]}}}
+add(bookmarks,'post','/api/bookmarks/import','Import bookmarks',
+  'Append a tree of links and folders atomically. Skip matching URLs across the dashboard and within this batch by default. Omit empty folders. Up to 5,001 entries and 33 folder levels including the optional enclosing folder.',
+  response('Added links and folders, and skipped URLs.',object({...totals,duplicates:{type:'integer'}}),{links:1,folders:1,duplicates:0}),{
+    requestBody:body(object({entries:{...array(bookmarkEntry),description:'Links with name and url, or folders with name and a children array.'},parent,skipDuplicates:{type:'boolean',default:true,description:'Skip repeated URLs, including existing bookmarks.'}},['entries']),
+      {entries:[{name:'Reading',children:[{name:'Example',url:'https://example.org'}]}],parent:null,skipDuplicates:true}),
+    errors:writeErrors,confirm:'Add these bookmarks to the shared dashboard?'})
 add(bookmarks,'get','/api/items','List bookmarks and folders',
   'Returns all items. Filter the result by parent to see a page in its saved order. A matchedImage is a suggested display override, separate from the stored image.',
   response('Items in display order.',array(object({id,...fields,matchedImage:string},Object.keys(item.properties))),[saved]))
@@ -82,14 +93,14 @@ add(icons,'get','/icons/{slug}.svg','Get an SVG icon',
     parameters:[{in:'path',name:'slug',required:true,description:'Icon slug from GET /api/icons.',schema:{...string,pattern:'^[a-z0-9_-]+$'},example:'local-video'}],errors:[404]})
 add(icons,'get','/api/suggest','Check the matching provider',
   'Checks configuration without contacting a provider or revealing credentials.',
-  response('Active provider.',object({provider:{...string,enum:['local','openai','gemini']}}),{provider:'local'}))
+  response('Active provider.',object({provider:{...string,enum:['local','openai','gemini']},directLookup:{type:'boolean'}}),{provider:'local',directLookup:true}))
 add(icons,'post','/api/suggest','Suggest a name and artwork',
   'Provide a name, URL or raster image. Folders use a category icon and no URL. For an online match, keep the returned image and imageSource together. Otherwise use /icons/{icon}.svg. This does not save a bookmark.',
-  response('Suggested artwork.',object({name,icon:string,status:{...string,enum:['offline','ai','unavailable']},provider:string,
+  response('Suggested artwork.',object({name,icon:string,status:{...string,enum:['offline','direct','ai','unavailable']},provider:string,
     image,imageSource,alternative:object({image,imageSource})},['name','icon','status']),{name:'Python',icon:'local-python',status:'offline'}),{
-    requestBody:body({type:'object',properties:{kind:{...string,enum:['link','folder'],default:'link',description:'Link or folder. Defaults to link.'},name,url,
+    requestBody:body({type:'object',properties:{online:{type:'boolean',default:false,description:'Allow domain-based icon lookup when no AI key is configured in auto mode.'},kind:{...string,enum:['link','folder'],default:'link',description:'Link or folder. Defaults to link.'},name,url,
       image:{...string,nullable:true,description:'Optional PNG, JPEG or WebP data URL.'}}},{kind:'link',name:'Python',url:'https://python.org'}),
-    errors:writeErrors,confirm:'Matching may send the hostname, name and image to a configured AI provider and use paid quota. Continue?'})
+    errors:writeErrors,confirm:'Direct lookup uses jsDelivr and Google. AI matching may send the hostname, name and image to a configured AI provider and use paid quota. Continue?'})
 
 add('Settings','get','/api/settings','Read appearance settings','Returns the shared title, theme, tile limit and link target.',
   response('Current settings.',appearance,settings))

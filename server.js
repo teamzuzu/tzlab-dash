@@ -1,5 +1,6 @@
-import {imageSources} from './artwork.js'
-import {files,iconCatalog,suggest,matchingProvider,matchedImage,logMatchingConfig,logMatching} from './icons.js'
+import {planImport} from './public/bookmarks.js'
+import {imageSources,chromeFavicon} from './artwork.js'
+import {files,iconCatalog,suggest,matchingProvider,directLookupEnabled,matchedImage,logMatchingConfig,logMatching} from './icons.js'
 import {existsSync,createReadStream} from 'node:fs'
 import {createHash,randomUUID} from 'node:crypto'
 import {tmpdir} from 'node:os'
@@ -211,6 +212,42 @@ async function databaseRequest(action,req,res,json){
   }finally{await rm(dir,{recursive:true,force:true})}
 }
 
+async function importBookmarks({entries,parent=null,skipDuplicates=true}){
+  check(parent===null || (Number.isSafeInteger(parent) && find.get(parent)?.url===null),'Folder missing')
+  check(typeof skipDuplicates==='boolean','Invalid duplicate option')
+  const icons=new Map()
+  let total=0
+  function validate(nodes,depth){
+    check(Array.isArray(nodes) && nodes.length && depth<=33,'Invalid bookmark tree')
+    for(const node of nodes){
+      check(++total<=5001 && node && typeof node==='object','Invalid or oversized bookmark list')
+      const folder=Array.isArray(node.children)
+      check(folder ? node.url===undefined : node.children===undefined && typeof node.url==='string','Invalid bookmark entry')
+      validateFields({name:node.name,url:folder?null:node.url,image:null,imageSource:null,backgroundColor:null})
+      if(folder) validate(node.children,depth+1)
+      else if(typeof node.favicon==='string') icons.set(node.favicon,null)
+    }
+  }
+  validate(entries,0)
+  // Decode each distinct icon once, outside the SQLite transaction.
+  for(const value of icons.keys()) icons.set(value,await chromeFavicon(value))
+  function save(nodes,destination){
+    for(const node of nodes){
+      const icon=node.url && icons.get(node.favicon)
+      const id=insert.run(node.name.trim(),node.url??null,destination,icon||null,icon?'chrome-favicon':null,null).lastInsertRowid
+      if(node.children) save(node.children,id)
+    }
+  }
+  let plan
+  transaction(()=>{
+    const existing=db.prepare('SELECT url FROM items WHERE url IS NOT NULL').all()
+    check(parent===null || find.get(parent)?.url===null,'Folder missing')
+    plan=planImport(entries,existing,skipDuplicates)
+    save(plan.entries,parent)
+  })
+  return plan.counts
+}
+
 export const server = createServer(async (req,res)=>{
   // A request still active at server.close() can become idle after the initial sweep.
   res.once('finish',()=>{
@@ -232,6 +269,10 @@ export const server = createServer(async (req,res)=>{
     }
     if(database) return await databaseRequest(database[1],req,res,json)
     if(path==='/openapi.json' && req.method==='GET') return json(openapi)
+    if(path==='/api/bookmarks/import'){
+      check(req.method==='POST','Method not allowed',405)
+      return json(await importBookmarks(await readJSON(req,32*1024*1024)))
+    }
     if(path==='/api/settings'){
       if(req.method==='GET') return json(readSettings.get())
       check(req.method==='PUT','Method not allowed',405)
@@ -251,11 +292,11 @@ export const server = createServer(async (req,res)=>{
       return res.end(svg)
     }
     const suggestion=path==='/api/suggest'
-    if(suggestion && req.method==='GET') return json({provider:matchingProvider()})
+    if(suggestion && req.method==='GET') return json({provider:matchingProvider(),directLookup:directLookupEnabled()})
     const route = suggestion ? [] : path.match(/^\/api\/items(?:\/(\d+))?$/)
     if(!route){
       const file = path==='/'?'/index.html':path==='/api/docs'?'/docs.html':path
-      check(/^\/(?:favicon\.svg|hills\.svg|index\.html|style\.css|app\.js|sites\.js|docs\.(?:html|css|js))$/.test(file),'Not found',404)
+      check(/^\/(?:favicon\.svg|hills\.svg|index\.html|style\.css|app\.js|bookmarks\.js|sites\.js|docs\.(?:html|css|js))$/.test(file),'Not found',404)
       const data = await readFile(new URL('./public'+file,import.meta.url))
       if(file.endsWith('.html')){
         const {title,theme,tilesPerRow,linkTarget}=validateSettings(readSettings.get())
@@ -294,7 +335,7 @@ export const server = createServer(async (req,res)=>{
     if(suggestion){
       check(kind==='link' || (kind==='folder' && !url),'Invalid suggestion kind')
       check(name.trim()||url||image,'Enter a website or name')
-      return json(await suggest({name,url,image,kind},shutdown.signal))
+      return json(await suggest({name,url,image,kind,online:body.online===true},shutdown.signal))
     }
     check(parent===null || (Number.isSafeInteger(parent) && find.get(parent)?.url===null),'Folder missing')
     if(id){

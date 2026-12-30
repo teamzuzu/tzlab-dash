@@ -82,6 +82,17 @@ The title appears in the dashboard header and browser tab. The defaults are *TZL
 
 Set **Maximum tiles per row** from 2 to 12 (default 5). Choose 8 for eight tiles on a wide monitor. The grid automatically fits fewer on smaller screens, such as four at 800 pixels wide and two on a phone.
 
+### Import Chrome bookmarks
+
+1. In Chrome, open **Bookmark Manager** and use its ⋮ menu to **Export bookmarks**.
+2. In **Settings → Import**, choose the exported HTML file (up to 32 MiB, 5,000 entries and 32 folder levels).
+3. Choose Home or an existing destination. Enter a new folder name to wrap the import in a new folder there.
+4. Use **Clear all** and tick just the folders or links you want, or keep everything selected. Review the counts and choose **Import selected**.
+
+The browser reads the file locally. Only selected entries and their folder paths go to the dashboard. Titles are limited to 100 characters. Only HTTP and HTTPS addresses up to 4,096 characters are supported. The importer saves embedded Chrome PNG favicons as WebP thumbnails. It ignores remote, malformed and oversized icons. Imports never contact logo services or AI providers. Links without icons use bundled matches or colourful initials.
+
+By default, the first occurrence of a URL wins and URLs already anywhere on the dashboard are skipped. The comparison uses normalized URLs, including query strings and fragments. Clear **Skip duplicate URLs** to keep repeats. Folders with no remaining links are omitted. Imported folders are created separately even if an existing folder has the same name. Existing data stays in place.
+
 ### Export or restore the database
 
 Open **Settings** using the gear next to **Add**. Under **Database**, choose **Download backup** to save a dated `.sqlite` file while the app is running. It includes links, nested folders, saved images, references to built-in icons, the dashboard title, theme and tile limit. Keep the file private. It contains the full bookmark URLs and images. API keys and environment settings stay on the server.
@@ -105,11 +116,15 @@ Click the bookmarklet on a website or choose the shortcut from Safari’s Share 
 
 For folders, **Suggest folder icon** chooses a category instead of looking up a product logo. Common titles such as Media and Music use colour icons directly. Other titles can use AI to choose a category. To replace a previously suggested logo, edit the folder, click **Suggest folder icon**, then **Save**. Custom uploads are preserved.
 
+Without AI keys, click **Find logo and suggest name** to try Dashboard Icons and Google favicons. In the default auto mode the server derives a filename from the registered domain and sends it to jsDelivr. Google receives the registered domain, excluding subdomains, paths and query strings. IP addresses, single-label hosts and local suffixes such as `.local` stay offline. Set `AI_PROVIDER=local` to disable all external matching.
+
+Bookmarks without artwork retain their initials when a lookup fails. New link suggestions and old automatic globe placeholders use the TZLab Dash logo as their fallback. Manually selected icons and uploaded images are preserved. To update a previously imported bookmark, edit it, run the lookup and save the preview. Importing the same URL with duplicate skipping enabled leaves its existing image untouched.
+
 For links with an AI key, **Find logo and suggest name** asks Gemini or OpenAI to identify the product, its [Dashboard Icons](https://github.com/homarr-labs/dashboard-icons) filename and its official domain. The server looks for a PNG on jsDelivr and a favicon through Google. It checks the downloaded files, prefers colour and then resolution, and previews the best match. Use **Use alternative** to switch when both sources return usable images.
 
-New links without artwork also run this lookup on save. To refresh an existing bookmark, open its edit menu and click **Find logo and suggest name**, then **Save**. The selected logo is saved as a WebP thumbnail in SQLite, so opening the dashboard doesn't repeat the lookup. Existing bookmarks are not sent for bulk processing.
+With an AI key, new links without artwork also run this lookup on save. Without a key, automatic matching on save stays local. To refresh an existing bookmark, open its edit menu and click **Find logo and suggest name**, then **Save**. The selected logo is saved as a WebP thumbnail in SQLite, so opening the dashboard doesn't repeat the lookup. Existing bookmarks are not sent for bulk processing.
 
-Without an AI key, or if the online lookup fails, the app matches bookmark names and hostnames against bundled files. Matching ignores case, spaces and punctuation. For example, `sonar` and `sonarr` select the Sonarr logo, while `sonarqube` selects SonarQube. Add lowercase SVGs like `my-service.svg` to `public/icons/` and restart the server or rebuild the container. The optional entries in `public/icons/catalog.json` define aliases, display titles and light artwork that needs a dark tile.
+For offline matching or if online lookup fails, the app matches bookmark names and hostnames against bundled files. Matching ignores case, spaces and punctuation. For example, `sonar` and `sonarr` select the Sonarr logo, while `sonarqube` selects SonarQube. Add lowercase SVGs like `my-service.svg` to `public/icons/` and restart the server or rebuild the container. The optional entries in `public/icons/catalog.json` define aliases, display titles and light artwork that needs a dark tile.
 
 ### Optional AI suggestions
 
@@ -125,7 +140,7 @@ Only the key is required. Restart Node.js or run `docker compose up -d --build -
 
 | AI_PROVIDER | Behaviour |
 | --- | --- |
-| Unset | Prefer Gemini when its key is present, then OpenAI if only its key is present, otherwise use local matching. |
+| Unset | Prefer Gemini when its key is present, then OpenAI if only its key is present, otherwise use local matching with optional direct lookup. |
 | `gemini` | Use `GEMINI_API_KEY` and optional `GEMINI_MODEL` (default `gemini-3.1-flash-lite`). |
 | `openai` | Use `OPENAI_API_KEY` and optional `OPENAI_MODEL` (default `gpt-4.1-mini`). |
 | `local` | Keep matching on the server even when keys are present. |
@@ -139,7 +154,7 @@ kubectl rollout restart deployment/tzlab-dash
 
 AI requests send the hostname (links only), typed label and any submitted thumbnail to the selected provider, even for known bookmarks. Credentials, paths, query strings and fragments are stripped from the website field. Provider charges and quotas may apply. A custom upload is preserved. Uploading a raster image with a blank name requests a name, and skips online artwork downloads.
 
-Logo lookups send the model's product slug to jsDelivr and its suggested public domain to Google's favicon service. The server only contacts those fixed image hosts, rejects redirects and ignores arbitrary URLs. The model can misidentify products, so check the preview. Use `AI_PROVIDER=local` to disable all external lookups.
+AI logo lookups send the model's product slug to jsDelivr and its suggested public domain to Google's favicon service. The server only contacts those fixed image hosts, rejects redirects and ignores arbitrary URLs. The model can misidentify products, so check the preview. Use `AI_PROVIDER=local` to disable all external lookups.
 
 The bundled SVG collection is supplemented by [Simple Icons](https://simpleicons.org/) and [Lucide](https://lucide.dev/). Brand marks belong to their respective owners.
 
@@ -160,6 +175,7 @@ On startup, `suggestion.config` reports the requested and active providers, mode
 | Log entry | What it means |
 | --- | --- |
 | `suggestion.result` with `status=offline` | No AI call. Check `reason` for a known folder label, missing key, invalid provider or local-only mode. |
+| `suggestion.result` with `status=direct` | Domain-based logo lookup without AI. |
 | `ai.request` | An outbound request is starting. Find the result with the same `requestId`. |
 | `artwork.lookup` | Each image source reports success, dimensions and whether colour was detected, or a failure reason. |
 | `suggestion.result` with `status=ai` | A valid response arrived. Check `brandMatch`, `nameMatch`, `category` and `selectedBy` to see how the app chose the icon. |
@@ -191,13 +207,14 @@ The explorer is served entirely by the app. Download [OpenAPI JSON](http://127.0
 
 - GET /api/icons lists the built-in SVGs with `slug`, `name`, `collection` and optional `keywords`. Fetch an SVG at `/icons/{slug}.svg`. To keep a manual selection, include both `image` and `imageSource` when creating or editing an item, for example `{"name":"Media","image":"/icons/local-video.svg","imageSource":"library"}`.
 - GET /api/items lists the dashboard. Filter by `parent` to get each page in its saved order. An optional `matchedImage` path lets older bookmarks display matching artwork without changing their saved image.
+- POST /api/bookmarks/import appends a selection in one transaction. Example body `{"parent":null,"skipDuplicates":true,"entries":[{"name":"Reading","children":[{"name":"Example","url":"https://example.org"}]}]}`. Links can include a `favicon` PNG data URL of up to 131,072 characters and 262,144 pixels. Accepted icons use `imageSource: "chrome-favicon"`. The destination defaults to Home and duplicate skipping defaults to true. The API allows 5,001 entries and 33 folder levels including the optional enclosing folder. The result contains counts of added `links` and `folders` and skipped `duplicates`.
 - POST /api/items creates an item. Example body `{"name":"Python","url":"https://python.org","parent":null,"image":"/icons/python.svg"}`. Null or omitted URL creates a folder. Parent is a folder ID or null. Images can also be PNG, JPEG or WebP data URLs. Request bodies must be under 500,000 characters.
 - For links, POST and PUT accept an optional `backgroundColor` in six-digit hex format, for example `"#143c51"`. Send `null` for automatic colour. Omitting the field on PUT preserves the existing selection.
 - PATCH /api/items/:id reorders a tile within its current page. Send the current `parent` and a one-based `position`, for example `{"parent":null,"position":1}` to put a Home tile first. A different parent returns HTTP 409.
 - PUT /api/items/:id updates an item without changing its type. To move a bookmark, set `parent` to a folder ID or `null` for Home. Omit `parent` to keep the current location. Folders can be reordered within their page. Set `position` to choose a slot. Otherwise, moving to a different page appends the bookmark and edits on the same page retain its position. Include the name, URL, image and any imageSource to retain them.
 - DELETE /api/items/:id removes the item and any descendants.
-- GET /api/suggest reports the active provider (`gemini`, `openai` or `local`) without exposing credentials.
-- POST /api/suggest accepts `kind` (`link` by default, or `folder` without a URL), optional name, URL (field `url`) and raster data URL (field `image`). Returns name, icon slug, status (`ai`, `offline` or `unavailable`) and the provider if an AI request was attempted. For an online match, store the returned `image` data URL and `imageSource` (`dashboard-icons` or `google-favicon`) together on the item. The optional `alternative` contains another such pair. Otherwise use `/icons/{slug}.svg` or keep the uploaded image.
+- GET /api/suggest reports the active provider (`gemini`, `openai` or `local`) and whether `directLookup` is available without exposing credentials.
+- POST /api/suggest accepts `kind` (`link` by default, or `folder` without a URL), optional name, URL (field `url`) and raster data URL (field `image`). Set `online: true` to allow direct lookup when available. Returns name, icon slug, status (`ai`, `direct`, `offline` or `unavailable`) and the provider if an AI request was attempted. For an online match, store the returned `image` data URL and `imageSource` (`dashboard-icons` or `google-favicon`) together on the item. The optional `alternative` contains another such pair. Otherwise use `/icons/{slug}.svg` or keep the uploaded image.
 
 Send bodies as application/json. Run `npm test` for offline matching and mocked Gemini and OpenAI tests.
 

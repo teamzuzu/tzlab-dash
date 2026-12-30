@@ -36,6 +36,7 @@ test('the built-in API explorer serves a complete OpenAPI description and local 
   const spec=await (await fetch(base+'/openapi.json')).json()
   assert.equal(spec.openapi,'3.0.3')
   const expected={
+    '/api/bookmarks/import':['post'],
     '/api/items':['get','post'],
     '/api/items/{id}':['put','patch','delete'],
     '/api/icons':['get'],
@@ -432,4 +433,41 @@ test('a folder ignores invented brands and downloads no product logos',async t=>
   assert.deepEqual(body.generationConfig.responseJsonSchema.required,['name','category'])
   assert.match(body.contents[0].parts[0].text,/bookmark folder/)
   assert.doesNotMatch(mock.mock.calls[0].arguments[1].body,/sonar/i)
+})
+
+test('direct logo lookup uses only the registered domain and requires opt-in',async t=>{
+  const mock=t.mock.method(globalThis,'fetch',async()=>logoResponse(64,'red'))
+  const args={name:'Private label',url:'https://user:pass@secret.example.co.uk:8080/private?key=hidden'}
+  await suggest(args)
+  for(const url of ['http://192.168.0.1','http://nas.local','http://localhost:8080']){
+    await suggest({url,online:true})
+  }
+  await suggest({...args,online:true,image:'data:image/png;base64,AAAA'})
+  process.env.AI_PROVIDER='local'
+  await suggest({...args,online:true})
+  assert.equal(mock.mock.callCount(),0)
+  delete process.env.AI_PROVIDER
+  const result=await suggest({...args,online:true})
+  assert.equal(result.status,'direct')
+  assert.equal(result.imageSource,'dashboard-icons')
+  assert.equal(result.alternative.imageSource,'google-favicon')
+  const urls=mock.mock.calls.map(call=>call.arguments[0])
+  assert.equal(urls.length,2)
+  assert.match(urls[0],/\/png\/example\.png$/)
+  assert.equal(new URL(urls[1]).searchParams.get('url'),'https://example.co.uk')
+  assert.doesNotMatch(JSON.stringify(urls),/secret|private|hidden|user|pass/i)
+})
+
+test('missing matches and old globe suggestions use the dashboard logo without overriding a manual globe',async t=>{
+  t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:404}))
+  const item={name:'Unlisted service',url:'https://unlisted-tzlab-service.org'}
+  const logo='/icons/local-tzlab-dash.svg'
+  for(const online of [false,true]){
+    const result=await suggest({...item,online})
+    assert.equal('/icons/'+result.icon+'.svg',logo)
+    assert.equal(result.image,undefined)
+  }
+  assert.equal(matchedImage(item),undefined)
+  assert.equal(matchedImage({...item,image:'/icons/topic-globe.svg'}),logo)
+  assert.equal(matchedImage({...item,image:'/icons/topic-globe.svg',imageSource:'library'}),undefined)
 })

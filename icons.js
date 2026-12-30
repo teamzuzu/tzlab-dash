@@ -1,3 +1,4 @@
+import {parse} from 'tldts'
 import {findArtwork} from './artwork.js'
 import {randomUUID} from 'node:crypto'
 import {sites} from './public/sites.js'
@@ -8,6 +9,9 @@ const normalize = value => value.toLowerCase().replace(/[^a-z0-9]/g,'')
 const index = new Map()
 export const files = new Map()
 const catalog=new Map()
+const defaultIcon='local-tzlab-dash'
+files.set(defaultIcon,new URL('./public/favicon.svg',import.meta.url))
+catalog.set(defaultIcon,{slug:defaultIcon,name:'TZLab Dash',collection:'dashboard'})
 for(const {title,slug} of brands){
   const file = slug || normalize(title)
   index.set(normalize(title),{name:title,icon:file})
@@ -83,7 +87,10 @@ export function matchedImage({name,url,image,imageSource}){
   if(imageSource==='library' || !url || image?.startsWith('data:') || image?.startsWith('/icons/local-')) return
   const host=new URL(url).hostname.replace(/^www\./,'')
   const found=filenameMatch(name,host)
-  if(!found) return
+  if(!found){
+    if(image==='/icons/topic-globe.svg') return '/icons/'+defaultIcon+'.svg'
+    return
+  }
   const previous=image && byFilename(image.slice(7,-4))
   if(!image || image.startsWith('/icons/topic-') || previous?.icon===found.icon){
     return '/icons/'+found.icon+'.svg'
@@ -106,6 +113,11 @@ function configuration(){
   }
   const reason=requested==='local'?'local_only':requested==='invalid'?'invalid_provider':'missing_key'
   return {...config,provider:'local',reason}
+}
+
+export function directLookupEnabled(){
+  const config=configuration()
+  return config.provider==='local' && config.requested==='auto'
 }
 
 export function matchingProvider(){
@@ -207,7 +219,7 @@ function failureReason(error){
   return 'request_failed'
 }
 
-export async function suggest({name='',url,image,kind='link'},signal){
+export async function suggest({name='',url,image,kind='link',online=false},signal){
   const folder=kind==='folder'
   const host=url?new URL(url).hostname.replace(/^www\./,''):''
   const site=host.split('.').at(-2) || host
@@ -216,7 +228,7 @@ export async function suggest({name='',url,image,kind='link'},signal){
   const topic=folder && (folderTopics.get(label) || categories.find(c=>c===label))
   const fallback=folder
     ? {name,icon:folderIcon(topic||'folder')}
-    : {name:name||local?.name||site,icon:local?.icon||'topic-globe'}
+    : {name:name||local?.name||site,icon:local?.icon||defaultIcon}
   const {provider,model,reason}=configuration()
   const trace={requestId:randomUUID(),kind,provider,model,hasImage:Boolean(image)}
   const start=performance.now()
@@ -230,6 +242,18 @@ export async function suggest({name='',url,image,kind='link'},signal){
       library,render,durationMs:Math.round(performance.now()-start)
     })
     return response
+  }
+  if(online && directLookupEnabled() && !folder && !image && host){
+    // Never send paths, credentials, private host labels or bookmark titles.
+    const {isIcann,domain,domainWithoutSuffix}=parse(host)
+    if(isIcann && domain){
+      const [best,alternative]=await findArtwork({domain,logoSlug:domainWithoutSuffix},details=>{
+        logMatching('artwork.lookup',{requestId:trace.requestId,...details})
+      },signal)
+      const response={...fallback,status:'direct',...best}
+      if(alternative) response.alternative=alternative
+      return finish(response,{selectedBy:best?'online':local?'local':'default'})
+    }
   }
   if(provider==='local' || (topic && !image)){
     return finish({...fallback,status:'offline'},{reason:reason||'folder_label'})
@@ -265,7 +289,7 @@ export async function suggest({name='',url,image,kind='link'},signal){
     },signal)
     const brand=match(result.brand)
     const title=match(result.name)
-    const icon=(brand||title||local)?.icon||'topic-'+result.category
+    const icon=(brand||title||local)?.icon||(result.category==='globe'?defaultIcon:'topic-'+result.category)
     const response={name:result.name.trim().slice(0,100),icon,status:'ai',provider,...best}
     if(alternative) response.alternative=alternative
     return finish(response,{

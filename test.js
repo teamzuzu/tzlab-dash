@@ -244,7 +244,7 @@ test('explicit local mode matches filenames and aliases without external request
   const fetchMock=t.mock.method(globalThis,'fetch',()=>{throw Error('Unexpected request')})
   for(const [name,icon] of [
     ['sonar','sonarr'],['SONARR','sonarr'],['SonarQube','sonarqube'],
-    ['Sonarr 4K','sonarr-4k'],['Home Assistant','home-assistant'],
+    ['Sonarr 4K','sonarr'],['Home Assistant','home-assistant'],
     ['Amazon Web Services','aws']
   ]){
     const result=await suggest({name,url:'http://192.168.0.1:8989'})
@@ -491,4 +491,13 @@ test('missing matches and old globe suggestions use the dashboard logo without o
   assert.equal(matchedImage(item),undefined)
   assert.equal(matchedImage({...item,image:'/icons/topic-globe.svg'}),logo)
   assert.equal(matchedImage({...item,image:'/icons/topic-globe.svg',imageSource:'library'}),undefined)
+})
+
+test('only automatic Chrome thumbnails yield to bundled SVGs',()=>{
+  const link={name:'Grafana',url:'https://monitoring.example',image:'data:image/webp;base64,AAAA'}
+  assert.equal(matchedImage({...link,imageSource:'chrome-favicon'}),'/icons/local-grafana.svg')
+  for(const imageSource of [null,'website','google-favicon','dashboard-icons']){
+    assert.equal(matchedImage({...link,imageSource}),undefined)
+  }
+  assert.equal(matchedImage({...link,image:'/icons/topic-server.svg',imageSource:'library'}),undefined)
 })

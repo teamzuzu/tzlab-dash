@@ -82,11 +82,20 @@ const collator=new Intl.Collator('en',{sensitivity:'base',numeric:true})
 export const iconCatalog=[...catalog.values()].sort((a,b)=>
   collator.compare(a.collection,b.collection) || collator.compare(a.name,b.name))
 
-// Upgrade old placeholders for display without rewriting the database or replacing uploads.
+// Chrome favicons are automatic fallbacks. Keep them in storage so an
+// unmatched bookmark still has artwork after a rename or a catalogue change.
 export function matchedImage({name,url,image,imageSource}){
-  if(imageSource==='library' || !url || image?.startsWith('data:') || image?.startsWith('/icons/local-')) return
+  if(!url || imageSource==='library' || image?.startsWith('/icons/local-')) return
+  const imported=imageSource==='chrome-favicon'
+  if(!imported && image?.startsWith('data:')) return
   const host=new URL(url).hostname.replace(/^www\./,'')
   const found=filenameMatch(name,host)
+  if(imported){
+    const labels=host.split('.')
+    const svg=found || match(name) || match(labels[0]) || match(labels.at(-2) || '')
+    if(svg && files.has(svg.icon)) return '/icons/'+svg.icon+'.svg'
+    return
+  }
   if(!found){
     if(image==='/icons/topic-globe.svg') return '/icons/'+defaultIcon+'.svg'
     return

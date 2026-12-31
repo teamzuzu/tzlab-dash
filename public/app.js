@@ -44,7 +44,7 @@ function artwork(item,face){
     img.className='uploaded'
     img.src=src
     face.append(img)
-  }else if(item.imageSource || src?.startsWith('/icons/local-')){
+  }else if((item.imageSource && !item.matchedImage) || src?.startsWith('/icons/local-')){
     const img=el('img','artwork')
     img.alt=''
     img.src=src
@@ -327,7 +327,7 @@ cutout.onclick=async()=>{
     ctx.putImageData(pixels,0,0)
     originalLogo={image,imageSource}
     image=canvas.toDataURL('image/webp',.96)
-    if(imageSource && !image.startsWith('data:image/webp')) imageSource=null
+    if(imageSource==='chrome-favicon' || (imageSource && !image.startsWith('data:image/webp'))) imageSource=null
     cutout.textContent='Undo removal'
     previewTile()
     $('#hint').textContent='Check the edges before saving. Undo restores the original.'
@@ -429,7 +429,7 @@ function openForm(item){
   title.value=item?.name||''
   url.value=item?.url||''
   setColour(item?.backgroundColor)
-  showImage(item?.matchedImage||item?.image||null,item?.imageSource)
+  showImage(item?.matchedImage||item?.image||null,item?.matchedImage?null:item?.imageSource)
   dialog.showModal()
   const first=folder?title:url
   first.focus()
@@ -558,9 +558,9 @@ $('#editor form').onsubmit=async e=>{
     const reposition=editing && (parent!==originalParent || position!==children(parent).indexOf(editing)+1)
     // A display-only match shouldn't replace the stored artwork during a move.
     const keepImage=editing?.matchedImage && image===editing.matchedImage && !imageSource &&
-      title.value===editing.name && address()===editing.url
+      (editing.imageSource==='chrome-favicon' || (title.value===editing.name && address()===editing.url))
     await api(editing?'items/'+editing.id:'items',editing?'PUT':'POST',{
-      name:title.value,url:address(),parent,image:keepImage?editing.image:image,imageSource,
+      name:title.value,url:address(),parent,image:keepImage?editing.image:image,imageSource:keepImage?editing.imageSource:imageSource,
       position:reposition?position:undefined,backgroundColor:folder?null:backgroundColor
     })
     dialog.close()

@@ -53,7 +53,7 @@ docs.components={schemas:{BookmarkEntry:{oneOf:[
   object({name,children:array(bookmarkEntry)})
 ]}}}
 add(bookmarks,'post','/api/bookmarks/import','Import bookmarks',
-  'Append a tree of links and folders atomically. Skip matching URLs across the dashboard and within this batch by default. Omit empty folders. Up to 5,001 entries and 33 folder levels including the optional enclosing folder.',
+  'Append a tree of links and folders atomically. Skip matching URLs across the dashboard and within this batch by default. Omit empty folders. Up to 5,001 entries and 33 folder levels including the optional enclosing folder, within the dashboard limits of 100,000 items and 64 folder levels.',
   response('Added links and folders, and skipped URLs.',object({...totals,duplicates:{type:'integer'}}),{links:1,folders:1,duplicates:0}),{
     requestBody:body(object({entries:{...array(bookmarkEntry),description:'Links with name and url, or folders with name and a children array.'},parent,skipDuplicates:{type:'boolean',default:true,description:'Skip repeated URLs, including existing bookmarks.'}},['entries']),
       {entries:[{name:'Reading',children:[{name:'Example',url:'https://example.org'}]}],parent:null,skipDuplicates:true}),
@@ -62,12 +62,12 @@ add(bookmarks,'get','/api/items','List bookmarks and folders',
   'Returns all items. Filter the result by parent to see a page in its saved order. A matchedImage is a suggested display override, separate from the stored image.',
   response('Items in display order.',array(object({id,...fields,matchedImage:string},Object.keys(item.properties))),[saved]))
 add(bookmarks,'post','/api/items','Create a bookmark or folder',
-  'Omit url to create a folder. New tiles appear at the end of the page. Keep the JSON body under 500,000 characters.',
+  'Omit url to create a folder. New tiles appear at the end of the page. The dashboard holds at most 100,000 items with folders nested at most 64 levels deep. Keep the JSON body under 500,000 characters.',
   response('Created item.',item,saved),{
     status:201,requestBody:body(object(fields,['name']),sample),errors:writeErrors,
     confirm:'Create this item on the shared dashboard?'})
 add(bookmarks,'put','/api/items/{id}','Edit or move a tile',
-  'Include the existing name, URL, image and imageSource to keep them. Omit parent and backgroundColor to retain those values. Move links or folders, excluding a folder’s own subtree. The item type cannot change. Keep the JSON body under 500,000 characters.',
+  'Include the existing name, URL, image and imageSource to keep them, including unchanged legacy values. Omit parent and backgroundColor to retain those values. Move links or folders, excluding a folder’s own subtree and beyond 64 folder levels. The item type cannot change. Keep the JSON body under 500,000 characters.',
   response('Updated item.',item,saved),{
     parameters:params,requestBody:body(object({...fields,position},['name']),sample),errors:[...writeErrors,404],
     confirm:'Replace the saved fields for this tile? Omitted images will be cleared.'})

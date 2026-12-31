@@ -103,12 +103,16 @@ async function readJSON(req,limit=500000){
   return JSON.parse(Buffer.concat(chunks).toString('utf8')) || {}
 }
 function validateFields({name,url,image,imageSource,backgroundColor},suggestion=false,legacy=false){
-  check(typeof name==='string' && (suggestion || name.trim()) && name.length<=100 && (legacy || !unsafeText.test(name)),'Enter a name')
+  // legacy is true for a whole restored row, or {name,url} naming the exact
+  // stored values an edit may keep while changing other fields.
+  const keepName=legacy===true || legacy?.name
+  const keepUrl=legacy===true || legacy?.url
+  check(typeof name==='string' && (suggestion || name.trim()) && name.length<=100 && (keepName || !unsafeText.test(name)),'Enter a name')
   check(url===null || (typeof url==='string' && url.length<=4096 && /^https?:\/\//i.test(url) && URL.canParse(url)),'Enter a valid HTTP or HTTPS address')
   // Suggestions may inspect a credentialled address without storing it, and
   // older backups may already contain one. New and edited bookmarks may not:
   // credentials would otherwise sit in SQLite, exports and tile links.
-  if(url && !suggestion && !legacy){
+  if(url && !suggestion && !keepUrl){
     const parsed=new URL(url)
     check(!parsed.username && !parsed.password,'Remove credentials from the website address')
   }
@@ -119,6 +123,42 @@ function validateFields({name,url,image,imageSource,backgroundColor},suggestion=
 }
 
 const importLimit=128*1024*1024
+// The same bounds apply to live writes and backup restore, so anything the
+// dashboard can create, import or move can be exported and restored again.
+const maxItems=100000
+const maxFolderDepth=64
+const countItems=db.prepare('SELECT count(*) AS count FROM items')
+function checkCapacity(additional){
+  check(countItems.get().count+additional<=maxItems,
+    'The dashboard can contain at most 100,000 items. Delete something before adding more.')
+}
+function folderDepth(id){
+  let depth=0
+  for(let current=id;current!==null;){
+    const row=find.get(current)
+    if(!row || row.url!==null) break
+    depth++
+    current=row.parent
+    if(depth>maxItems) break
+  }
+  return depth
+}
+const subtreeHeight=db.prepare(`
+  WITH RECURSIVE contents(id,url,depth) AS (
+    SELECT id,url,1 FROM items WHERE id=?
+    UNION ALL
+    SELECT i.id,i.url,c.depth+1 FROM items i JOIN contents c ON i.parent=c.id
+  )
+  SELECT coalesce(max(depth),0) AS height FROM contents WHERE url IS NULL
+`)
+function checkPlacement(parent,height,currentMaxDepth=0){
+  if(!height) return
+  const resulting=(parent===null?0:folderDepth(parent))+height
+  // A move that does not make an already over-deep legacy subtree deeper is
+  // still allowed, so it can be moved back towards Home.
+  check(resulting<=Math.max(maxFolderDepth,currentMaxDepth),
+    'Folders can be nested at most 64 levels deep.')
+}
 let activeSuggestions=0
 const instance=randomUUID()
 const dashboardRevision=db.prepare('SELECT total_changes() AS changes, data_version FROM pragma_data_version')
@@ -177,7 +217,7 @@ function inspectBackup(path){
     }
     // Bound the work a crafted backup can make the server and browser do.
     // The file-size limit alone allows millions of tiny rows.
-    check(source.prepare('SELECT count(*) AS count FROM items').get().count<=100000,
+    check(source.prepare('SELECT count(*) AS count FROM items').get().count<=maxItems,
       'This backup contains too many items.')
     // A folder can be older than its parent. Walk from Home so parents
     // are inserted first and unreachable rows (cycles or orphans) fail.
@@ -202,7 +242,7 @@ function inspectBackup(path){
       folders++
       for(const child of children.get(row.id) || []){
         const depth=depths.get(row.id)+1
-        check(child.url!==null || depth<=64,'This backup contains folders nested too deeply.')
+        check(child.url!==null || depth<=maxFolderDepth,'This backup contains folders nested too deeply.')
         depths.set(child.id,depth)
         rows.push(child)
       }
@@ -306,6 +346,9 @@ async function importBookmarks({entries,parent=null,skipDuplicates=true}){
     const existing=db.prepare('SELECT url FROM items WHERE url IS NOT NULL').all()
     check(parent===null || find.get(parent)?.url===null,'Folder missing')
     plan=planImport(entries,existing,skipDuplicates)
+    checkCapacity(plan.counts.links+plan.counts.folders)
+    const height=nodes=>Math.max(0,...nodes.map(node=>node.children?1+height(node.children):0))
+    checkPlacement(parent,height(plan.entries))
     save(plan.entries,parent)
   })
   return plan.counts
@@ -339,7 +382,10 @@ export const server = createServer(async (req,res)=>{
     if(path==='/api/settings'){
       if(req.method==='GET') return json(readSettings.get())
       check(req.method==='PUT','Method not allowed',405)
-      const {title,theme,tilesPerRow,linkTarget}=validateSettings(await readJSON(req,2048))
+      const settings=await readJSON(req,2048)
+      // Keep an unchanged legacy title while editing other appearance fields.
+      const keepTitle=typeof settings.title==='string' && settings.title.trim()===readSettings.get().title
+      const {title,theme,tilesPerRow,linkTarget}=validateSettings(settings,keepTitle)
       saveSettings.run(title,theme,tilesPerRow,linkTarget)
       return json({title,theme,tilesPerRow,linkTarget})
     }
@@ -403,6 +449,7 @@ export const server = createServer(async (req,res)=>{
         const target=find.get(destination)
         check(target?.url===null,'Folder missing')
         check(target.parent===parent,'Folder moved. Refresh and try again.',409)
+        if(!item.url) checkPlacement(destination,subtreeHeight.get(id).height)
         let slot
         transaction(()=>{
           db.prepare('UPDATE items SET parent=? WHERE id=?').run(destination,id)
@@ -419,7 +466,11 @@ export const server = createServer(async (req,res)=>{
     const item=id?find.get(id):null
     const {name="",url=null,parent=item?.parent ?? null,image=null,imageSource=null,kind="link"}=body
     const {backgroundColor=item?.backgroundColor ?? null}=body
-    validateFields({name,url,image,imageSource,backgroundColor},suggestion)
+    const legacy=item && !suggestion ? {
+      name:name===item.name || (typeof name==='string' && name.trim()===item.name),
+      url:url===item.url
+    } : false
+    validateFields({name,url,image,imageSource,backgroundColor},suggestion,legacy)
     if(suggestion){
       check(kind==='link' || (kind==='folder' && !url),'Invalid suggestion kind')
       check(name.trim()||url||image,'Enter a website or name')
@@ -443,6 +494,8 @@ export const server = createServer(async (req,res)=>{
         for(let ancestor=parent;ancestor!==null;ancestor=find.get(ancestor).parent){
           check(ancestor!==id,'Cannot move a folder into itself or its descendants')
         }
+        const height=subtreeHeight.get(id).height
+        checkPlacement(parent,height,folderDepth(id)+height-1)
       }
       transaction(()=>{
         db.prepare('UPDATE items SET name=?,url=?,parent=?,image=?,imageSource=?,backgroundColor=? WHERE id=?').run(name.trim(),url,parent,image,imageSource,backgroundColor,id)
@@ -450,6 +503,8 @@ export const server = createServer(async (req,res)=>{
       })
       return json(find.get(id))
     }
+    checkCapacity(1)
+    if(!url) checkPlacement(parent,1)
     return json(find.get(insert.run(name.trim(),url,parent,image,imageSource,backgroundColor).lastInsertRowid),201)
   }catch(error){
     if(res.headersSent || res.destroyed || (shutdown.signal.aborted && error.code==='ECONNRESET')) return

@@ -25,10 +25,17 @@ spec:
         app: tzlab-dash
     spec:
       terminationGracePeriodSeconds: 5
+      # The dashboard never calls the Kubernetes API.
+      automountServiceAccountToken: false
       nodeSelector:
         kubernetes.io/arch: amd64
       securityContext:
         fsGroup: 1000
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: dashboard
           image: ghcr.io/teamzuzu/tzlab-dash:latest
@@ -41,13 +48,48 @@ spec:
               value: http://tzlab-dash.localhost
           ports:
             - containerPort: 3000
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+          # The server rejects unknown Host headers, so probes identify
+          # themselves as localhost rather than using the pod address.
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 3000
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 3000
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            periodSeconds: 30
           volumeMounts:
             - name: data
               mountPath: /data
+            # Backup preview, import and export use temporary files.
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: data
           persistentVolumeClaim:
             claimName: tzlab-dash
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

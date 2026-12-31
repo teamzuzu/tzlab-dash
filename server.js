@@ -106,6 +106,18 @@ function validateFields({name,url,image,imageSource,backgroundColor},suggestion=
 }
 
 const importLimit=128*1024*1024
+// The dashboard is unauthenticated, so keep other sites from framing it,
+// embedding its assets or learning its address from outbound links. Inline
+// styles are still needed for the tile layout and artwork positioning.
+const securityHeaders={
+  'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  'Cross-Origin-Opener-Policy':'same-origin',
+  'Cross-Origin-Resource-Policy':'same-origin',
+  'Permissions-Policy':'camera=(), geolocation=(), microphone=(), payment=(), usb=()',
+  'Referrer-Policy':'no-referrer',
+  'X-Content-Type-Options':'nosniff',
+  'X-Frame-Options':'DENY'
+}
 const instance=randomUUID()
 const dashboardRevision=db.prepare('SELECT total_changes() AS changes, data_version FROM pragma_data_version')
 const descendantCounts=db.prepare(`
@@ -211,12 +223,11 @@ async function databaseRequest(action,req,res,json){
     if(exporting){
       db.prepare('VACUUM INTO ?').run(path)
       const stamp=new Date().toISOString().slice(0,19).replaceAll(':','-')
-      res.writeHead(200,{
+      res.writeHead(200,{...securityHeaders,
         'Content-Type':'application/vnd.sqlite3',
         'Content-Disposition':'attachment; filename="tzlab-dash-'+stamp+'.sqlite"',
         'Content-Length':(await stat(path)).size,
-        'Cache-Control':'no-store',
-        'X-Content-Type-Options':'nosniff'
+        'Cache-Control':'no-store'
       })
       return await pipeline(createReadStream(path),res)
     }
@@ -293,7 +304,7 @@ export const server = createServer(async (req,res)=>{
     if(shutdown.signal.aborted) server.closeIdleConnections()
   })
   function json(data,status=200){
-    res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'})
+    res.writeHead(status,{...securityHeaders,'Content-Type':'application/json','Cache-Control':'no-store'})
     res.end(JSON.stringify(data))
   }
   const path = req.url.split('?')[0]
@@ -323,7 +334,7 @@ export const server = createServer(async (req,res)=>{
     const icon=path.match(/^\/icons\/([a-z0-9_-]+)\.svg$/)?.[1]
     if(files.has(icon)){
       const svg=await readFile(files.get(icon))
-      res.writeHead(200,{
+      res.writeHead(200,{...securityHeaders,
         'Content-Type':'image/svg+xml',
         'Cache-Control':'public,max-age=86400',
         'Content-Security-Policy':"sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
@@ -353,10 +364,10 @@ export const server = createServer(async (req,res)=>{
       if(file.endsWith('.html')){
         const {title,theme,tilesPerRow,linkTarget}=validateSettings(readSettings.get())
         const escaped=title.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
-        res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'})
+        res.writeHead(200,{...securityHeaders,'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'})
         return res.end(data.toString().replace('data-theme="light"','data-theme="'+theme+'"').replace('{{tilesPerRow}}',tilesPerRow).replace('{{linkTarget}}',linkTarget).replaceAll('{{title}}',()=>escaped))
       }
-      res.writeHead(200,{'Content-Type':types[file.split('.').pop()]})
+      res.writeHead(200,{...securityHeaders,'Content-Type':types[file.split('.').pop()]})
       return res.end(data)
     }
     const id = Number(route[1])

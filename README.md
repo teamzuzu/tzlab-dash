@@ -8,7 +8,7 @@ TZLab Dash is a self-hosted bookmark dashboard with searchable tiles, nested fol
 
 ![TZLab Dash with a bookmark search bar, colorful website tiles, and previews of the Design and Work folders](docs/images/dashboard.png)
 
-**Keep the dashboard on localhost.** Everyone who can access it can view and edit the same bookmarks. There are no user accounts.
+**Keep the dashboard on localhost.** Everyone who can access it can view and edit the same bookmarks. There are no user accounts. Responses include a content security policy and frame, referrer and MIME-sniffing protections, but those headers are not a substitute for keeping the service private.
 
 ## Quick start with Docker Compose
 

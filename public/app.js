@@ -165,7 +165,7 @@ function render(){
     a.href=item.url||'#'+item.id
     if(item.url && savedAppearance.linkTarget==='new'){
       a.target='_blank'
-      a.rel='noopener'
+      a.rel='noopener noreferrer'
     }
     if(!item.url) a.onclick=()=>{search.value='';render()}
     artwork(item,face)

@@ -20,7 +20,7 @@ docker compose up -d --build --wait
 
 Open [TZLab Dash](http://127.0.0.1:3000). If port 3000 is busy, add `DASH_PORT=3001` to a local `.env` file before starting and open [port 3001](http://127.0.0.1:3001).
 
-Compose builds the local Dockerfile and stores bookmarks and images in the `dashboard-data` named volume at `/data/dashboard.sqlite`. This database is separate from any existing local Node.js database. A new database starts with sample bookmarks.
+Compose builds the local Dockerfile and stores bookmarks and images in the `dashboard-data` named volume at `/data/dashboard.sqlite`. The container runs with a read-only root filesystem, no Linux capabilities and no privilege escalation; only `/data` and a temporary `/tmp` are writable. This database is separate from any existing local Node.js database. A new database starts with sample bookmarks.
 
 | Task | Command |
 | --- | --- |
@@ -44,7 +44,7 @@ Open [tzlab-dash.localhost](http://tzlab-dash.localhost). The Ingress forwards a
 
 Without a controller, run `kubectl port-forward svc/tzlab-dash 3001:80` and open [localhost:3001](http://127.0.0.1:3001).
 
-Keep one replica. Updates stop the old pod before the new one opens SQLite on the 1 GiB volume. On SIGTERM or SIGINT the server stops accepting requests, cancels outbound AI and icon downloads, and gives active requests up to three seconds to finish before closing remaining connections. It closes SQLite and logs `shutdown.complete` with the elapsed time. The Deployment allows five seconds for termination.
+The pod does not receive a Kubernetes service-account token, runs as a non-root user with a read-only root filesystem and dropped capabilities, and has CPU and memory requests and limits. Raise the memory limit if a large backup restore or image lookup needs more. Keep one replica. Updates stop the old pod before the new one opens SQLite on the 1 GiB volume. On SIGTERM or SIGINT the server stops accepting requests, cancels outbound AI and icon downloads, and gives active requests up to three seconds to finish before closing remaining connections. It closes SQLite and logs `shutdown.complete` with the elapsed time. The Deployment allows five seconds for termination.
 
 To remove the app and keep bookmarks, run `kubectl delete ingress,service,deployment tzlab-dash`. Deleting the entire manifest also deletes the storage claim.
 
@@ -254,4 +254,4 @@ docker run -d --name tzlab-dash -p 127.0.0.1:3000:3000 \
 
 Open http://127.0.0.1:3000. If port 3000 is busy, use `-p 127.0.0.1:3001:3000` and visit port 3001. Add `--env-file .env` before the image name for optional AI settings. The volume starts with its own database. The build excludes the host database and .env.
 
-The GHCR workflow runs on pushes to main and manual dispatches. It runs tests, builds for Linux amd64 and publishes `ghcr.io/teamzuzu/tzlab-dash:sha-<full-commit-sha>` using the built-in GitHub token. Only main updates `ghcr.io/teamzuzu/tzlab-dash:latest`. Use that image name in place of the final argument to docker run after publication.
+Dependabot checks npm dependencies weekly. The GHCR workflow runs on pushes to main and manual dispatches. It runs tests, builds for Linux amd64 and publishes `ghcr.io/teamzuzu/tzlab-dash:sha-<full-commit-sha>` using the built-in GitHub token. Only main updates `ghcr.io/teamzuzu/tzlab-dash:latest`. Use that image name in place of the final argument to docker run after publication.

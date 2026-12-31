@@ -3,6 +3,13 @@ services:
     build: .
     restart: unless-stopped
     init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      # Backup preview, import and export use temporary files.
+      - /tmp:rw,noexec,nosuid,nodev
     ports:
       - "127.0.0.1:${DASH_PORT:-3000}:3000"
     environment:

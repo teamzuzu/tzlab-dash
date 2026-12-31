@@ -27,7 +27,21 @@ test('the built-in API explorer serves a complete OpenAPI description and local 
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
   t.after(()=>server.close())
   const base='http://127.0.0.1:'+server.address().port
-  assert.match(await (await fetch(base)).text(),/href="\/api\/docs"/)
+  const home=await fetch(base)
+  assert.match(await home.text(),/href="\/api\/docs"/)
+  for(const path of ['/','/app.js','/api/items','/openapi.json']){
+    const {headers}=path==='/'?home:await fetch(base+path)
+    assert.match(headers.get('content-security-policy'),/script-src 'self'/)
+    assert.match(headers.get('content-security-policy'),/frame-ancestors 'none'/)
+    assert.equal(headers.get('x-frame-options'),'DENY')
+    assert.equal(headers.get('x-content-type-options'),'nosniff')
+    assert.equal(headers.get('referrer-policy'),'no-referrer')
+    assert.equal(headers.get('cross-origin-resource-policy'),'same-origin')
+  }
+  const icon=await fetch(base+'/icons/local-video.svg')
+  assert.equal(icon.status,200)
+  assert.match(icon.headers.get('content-security-policy'),/^sandbox;/)
+  assert.equal(icon.headers.get('x-content-type-options'),'nosniff')
   const page=await (await fetch(base+'/api/docs')).text()
   assert.match(page,/API explorer/)
   assert.doesNotMatch(page,/\{\{title\}\}/)

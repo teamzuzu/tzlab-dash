@@ -35,7 +35,7 @@ export function parseBookmarks(html){
   const entries=[]
   const lists=new Map([[root,{entries,depth:0}]])
   let ignored=0,total=0
-  const title=(node,fallback)=>(node.textContent.trim() || fallback).slice(0,100).trim()
+  const title=(node,fallback)=>(node.textContent.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,' ').trim() || fallback).slice(0,100).trim()
   // Chrome leaves DT and P tags open. Associate headings and nested lists
   // by their enclosing DL regardless of how the HTML parser closes those tags.
   for(const node of root.querySelectorAll('h3,dl,a')){
@@ -54,7 +54,10 @@ export function parseBookmarks(html){
       lists.set(node,{entries:children,depth:list.depth+1})
     }else{
       const url=node.getAttribute('href')?.trim()
-      if(!url || url.length>4096 || !/^https?:\/\//i.test(url) || !URL.canParse(url)){
+      if(!url || url.length>4096 || !/^https?:\/\//i.test(url) || !URL.canParse(url) ||
+        new URL(url).username || new URL(url).password){
+        // Credentialled addresses are ignored rather than stored in SQLite
+        // and backups. The preview reports them as unsupported links.
         ignored++
         continue
       }

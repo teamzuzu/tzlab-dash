@@ -72,6 +72,7 @@ export function siteClient(domain,signal){
 }
 
 export async function readLimited(response,limit){
+  if(!response.body) return Buffer.alloc(0)
   if(Number(response.headers.get('content-length'))>limit){
     await response.body?.cancel()
     throw Error('too_large')

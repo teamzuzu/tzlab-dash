@@ -5,7 +5,7 @@ import https from 'node:https'
 import {Readable} from 'node:stream'
 import {EventEmitter} from 'node:events'
 import sharp from 'sharp'
-import {publicDomain,publicAddress,siteClient,siteURL,pageIcons} from './discovery.js'
+import {publicDomain,publicAddress,readLimited,siteClient,siteURL,pageIcons} from './discovery.js'
 import {findArtwork} from './artwork.js'
 import {suggest} from './icons.js'
 
@@ -27,6 +27,7 @@ test('discovery limits names, ports, redirects and DNS answers to public destina
   const request=t.mock.method(https,'get',()=>{throw Error('unexpected')})
   await assert.rejects(siteClient('example.org',new AbortController().signal).get(new URL(base)),/non_public_address/)
   assert.equal(request.mock.callCount(),0)
+  assert.deepEqual(await readLimited(new Response(null),10),Buffer.alloc(0))
 })
 
 test('homepage candidates prefer touch icons, remove duplicates and ignore unrelated logos',()=>{

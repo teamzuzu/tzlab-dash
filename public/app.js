@@ -690,7 +690,7 @@ refresh().then(()=>{
   }
   openForm()
   url.value=link
-  title.value=(draft.get('title')?.trim() || page.hostname).slice(0,title.maxLength).replace(/[\uD800-\uDBFF]$/,'')
+  title.value=(draft.get('title')?.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,' ').trim() || page.hostname).slice(0,title.maxLength).replace(/[\uD800-\uDBFF]$/,'')
   title.focus()
   title.select()
 })

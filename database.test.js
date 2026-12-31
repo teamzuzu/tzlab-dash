@@ -384,3 +384,125 @@ test('reviewed folder removal counts nested items and preserves their order or d
   const deleted=new Set([parent,first,last,nested,deep,direct,extra].map(i=>i.id))
   assert.deepEqual(await items(),rows.filter(i=>!deleted.has(i.id)))
 })
+
+test('credentialled URLs, spoofing names and oversized backups are rejected',async()=>{
+  const post=(path,body)=>fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  assert.equal((await post('items',{name:'Cred',url:'https://user:pass@example.org'})).status,400)
+  assert.equal((await post('bookmarks/import',{entries:[{name:'Cred',url:'https://user:pass@example.org'}]})).status,400)
+  assert.equal((await post('items',{name:'Safe\u202eName',url:'https://example.org'})).status,400)
+  // The settings limit is 2,048 bytes: this body is shorter in characters
+  // but longer once the multibyte padding is encoded as UTF-8.
+  const settings=await fetch(base+'settings',{method:'PUT',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({title:'TZLab Dash',theme:'light',pad:'é'.repeat(1500)})})
+  assert.equal(settings.status,413)
+  const data=await backup()
+  const many=changeBackup(data,`WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x<100001)
+    INSERT INTO items(name,url,parent) SELECT 'Item '||x,'https://example.org/'||x,NULL FROM cnt`)
+  assert.equal((await upload('preview',many)).status,400)
+  const deep=changeBackup(data,`WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x<65)
+    INSERT INTO items(id,name,url,parent)
+    SELECT 1000000+x,'Folder '||x,NULL,CASE WHEN x=1 THEN NULL ELSE 1000000+x-1 END FROM cnt`)
+  assert.equal((await upload('preview',deep)).status,400)
+  // A backup made before credentialled URLs were rejected still restores.
+  const legacy=changeBackup(data,
+    "UPDATE items SET url='https://user:pass@example.org/' WHERE id=(SELECT min(id) FROM items WHERE url IS NOT NULL);"+
+    "UPDATE items SET name='Bad'||char(8238)||'Name' WHERE id=(SELECT min(id) FROM items WHERE url IS NULL)")
+  const {token}=await preview(legacy)
+  assert.equal((await restore(legacy,token)).status,200)
+  assert.ok((await items()).some(item=>item.url==='https://user:pass@example.org/'))
+  assert.ok((await items()).some(item=>item.name==='Bad\u202eName'))
+})
+
+test('restored legacy values can be kept while editing other fields',async()=>{
+  const original=await backup()
+  const before=await items()
+  const link=before.find(item=>item.url)
+  const folder=before.find(item=>!item.url)
+  const legacy=changeBackup(original,
+    "UPDATE items SET url='https://user:pass@example.org/' WHERE id="+link.id+";"+
+    "UPDATE items SET name='Bad'||char(8238)||'Name' WHERE id="+folder.id+";"+
+    "UPDATE settings SET title='Bad'||char(8238)||'Title'")
+  assert.equal((await restore(legacy,(await preview(legacy)).token)).status,200)
+  const saved=await items()
+  const savedLink=saved.find(item=>item.id===link.id)
+  const savedFolder=saved.find(item=>item.id===folder.id)
+  const put=(item,changes)=>fetch(base+'items/'+item.id,{method:'PUT',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({...item,...changes})})
+  const renamed=await put(savedLink,{name:'Renamed legacy link'})
+  assert.equal(renamed.status,200)
+  assert.equal((await renamed.json()).url,'https://user:pass@example.org/')
+  assert.equal((await put(savedLink,{url:'https://other:pass@example.org/'})).status,400)
+  assert.equal((await put(savedLink,{name:'New\u202eName'})).status,400)
+  const artwork=await put(savedFolder,{image:'/icons/local-video.svg',imageSource:'library'})
+  assert.equal(artwork.status,200)
+  assert.equal((await artwork.json()).name,savedFolder.name)
+  assert.equal((await put(savedFolder,{name:'Other\u202eName'})).status,400)
+  const settings=await getSettings()
+  assert.equal(settings.title,'Bad\u202eTitle')
+  const theme=settings.theme==='dark'?'light':'dark'
+  assert.equal((await updateSettings({...settings,theme})).status,200)
+  assert.equal((await getSettings()).title,settings.title)
+  assert.equal((await updateSettings({...settings,title:'Other\u202eTitle'})).status,400)
+  assert.equal((await restore(original,(await preview(original)).token)).status,200)
+})
+
+test('live folder depth limits match restore and round-trip through a backup',async()=>{
+  const chain=[]
+  let parent=null
+  for(let depth=1;depth<=64;depth++){
+    const folder=await add({name:'Depth '+depth,parent})
+    chain.push(folder)
+    parent=folder.id
+  }
+  const post=(path,body)=>fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  assert.equal((await post('items',{name:'Too deep',parent})).status,400)
+  await add({name:'Deep link',url:'https://deep-limit.example/',parent})
+  const nestedImport=[{name:'Imported',children:[{name:'Too deep',children:[
+    {name:'Link',url:'https://import-too-deep.example/'}]}]}]
+  assert.equal((await post('bookmarks/import',{entries:nestedImport,parent:chain[62].id})).status,400)
+  const fittingImport=[{name:'Imported',children:[{name:'Link',url:'https://import-fits.example/'}]}]
+  assert.equal((await post('bookmarks/import',{entries:fittingImport,parent:chain[62].id})).status,200)
+  const moveRoot=await add({name:'Move me'})
+  const moveChild=await add({name:'Inside',parent:moveRoot.id})
+  await add({name:'Moved link',url:'https://move-limit.example/',parent:moveChild.id})
+  const move=parent=>fetch(base+'items/'+moveRoot.id,{method:'PUT',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({...moveRoot,parent})})
+  assert.equal((await move(chain[62].id)).status,400)
+  assert.equal((await move(chain[61].id)).status,200)
+  const dropRoot=await add({name:'Drop me',parent:chain[61].id})
+  const dropChild=await add({name:'Drop inside',parent:dropRoot.id})
+  await add({name:'Drop link',url:'https://drop-limit.example/',parent:dropChild.id})
+  const drop=await fetch(base+'items/'+dropRoot.id,{method:'PATCH',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({parent:chain[61].id,destination:chain[62].id})})
+  assert.equal(drop.status,400)
+  const before=await items()
+  const data=await backup()
+  assert.equal((await restore(data,(await preview(data)).token)).status,200)
+  assert.deepEqual(await items(),before)
+  await fetch(base+'items/'+chain[0].id,{method:'DELETE'})
+})
+
+test('live item capacity matches the restore limit',async()=>{
+  const db=new DatabaseSync(process.env.DB_FILE)
+  try{
+    const current=db.prepare('SELECT count(*) AS count FROM items').get().count
+    const insert=db.prepare("INSERT INTO items(name,url,parent) VALUES ('Capacity filler',?,NULL)")
+    db.exec('BEGIN')
+    for(let i=current;i<99999;i++) insert.run('https://capacity.example/'+i)
+    db.exec('COMMIT')
+  }finally{db.close()}
+  try{
+    await add({name:'Last item',url:'https://capacity.example/last'})
+    const post=(path,body)=>fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    assert.equal((await post('items',{name:'One too many',url:'https://capacity.example/extra'})).status,400)
+    assert.equal((await post('bookmarks/import',
+      {entries:[{name:'Extra',url:'https://capacity.example/import'}]})).status,400)
+    const counts=await preview(await backup())
+    assert.equal(counts.links+counts.folders,100000)
+  }finally{
+    const cleanup=new DatabaseSync(process.env.DB_FILE)
+    try{cleanup.exec("PRAGMA foreign_keys=OFF; DELETE FROM items WHERE name IN ('Capacity filler','Last item')")}
+    finally{cleanup.close()}
+  }
+})

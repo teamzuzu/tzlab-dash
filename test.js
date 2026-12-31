@@ -214,6 +214,7 @@ test('Gemini identifies uploaded logos without sending full URLs or credentials 
   const [endpoint,options]=mock.mock.calls[0].arguments
   assert.equal(endpoint,'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent')
   assert.equal(options.headers['x-goog-api-key'],'gemini-test')
+  assert.equal(options.redirect,'error')
   assert.doesNotMatch(options.body,/password|private|secret|fragment|gemini-test/)
   const {contents,generationConfig}=JSON.parse(options.body)
   assert.match(contents[0].parts[0].text,/Source.*example\.org/)
@@ -240,7 +241,8 @@ test('Gemini failures use local icons without a second provider request',async t
     ()=>new Response(null,{status:429}),
     ()=>Response.json({candidates:[]}),
     ()=>geminiResponse({name:'Example',brand:'',category:'../invalid'}),
-    ()=>{throw new Error('timeout')}
+    ()=>{throw new Error('timeout')},
+    ()=>new Response('x'.repeat(1024*1024+1),{headers:{'Content-Type':'application/json'}})
   ]
   const mock=t.mock.method(globalThis,'fetch')
   for(const response of cases){
@@ -250,6 +252,34 @@ test('Gemini failures use local icons without a second provider request',async t
     })
   }
   assert.equal(mock.mock.callCount(),cases.length)
+})
+
+test('parallel logo lookups are bounded',async t=>{
+  process.env.DB_FILE=':memory:'
+  process.env.GEMINI_API_KEY='gemini-test'
+  const {server}=await import('./server.js?suggest-limit')
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  t.after(()=>server.close())
+  const original=globalThis.fetch
+  let release
+  const gate=new Promise(resolve=>release=resolve)
+  const mock=t.mock.method(globalThis,'fetch',async(url,options)=>{
+    if(String(url).includes('generativelanguage')){
+      await gate
+      return geminiResponse({name:'Example',brand:'',category:'globe'})
+    }
+    return original(url,options)
+  })
+  const endpoint='http://127.0.0.1:'+server.address().port+'/api/suggest'
+  const request=()=>original(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({name:'Example',url:'https://example.org',image:'data:image/png;base64,AAAA'})})
+  const pending=[request(),request(),request(),request()]
+  const providerCalls=()=>mock.mock.calls.filter(call=>String(call.arguments[0]).includes('generativelanguage')).length
+  for(let i=0;i<100 && providerCalls()<4;i++) await new Promise(resolve=>setTimeout(resolve,10))
+  assert.equal(providerCalls(),4)
+  assert.equal((await request()).status,429)
+  release()
+  assert.deepEqual((await Promise.all(pending)).map(response=>response.status),[200,200,200,200])
 })
 
 test('explicit local mode matches filenames and aliases without external requests',async t=>{

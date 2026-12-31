@@ -384,3 +384,31 @@ test('reviewed folder removal counts nested items and preserves their order or d
   const deleted=new Set([parent,first,last,nested,deep,direct,extra].map(i=>i.id))
   assert.deepEqual(await items(),rows.filter(i=>!deleted.has(i.id)))
 })
+
+test('credentialled URLs, spoofing names and oversized backups are rejected',async()=>{
+  const post=(path,body)=>fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  assert.equal((await post('items',{name:'Cred',url:'https://user:pass@example.org'})).status,400)
+  assert.equal((await post('bookmarks/import',{entries:[{name:'Cred',url:'https://user:pass@example.org'}]})).status,400)
+  assert.equal((await post('items',{name:'Safe\u202eName',url:'https://example.org'})).status,400)
+  // The settings limit is 2,048 bytes: this body is shorter in characters
+  // but longer once the multibyte padding is encoded as UTF-8.
+  const settings=await fetch(base+'settings',{method:'PUT',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({title:'TZLab Dash',theme:'light',pad:'é'.repeat(1500)})})
+  assert.equal(settings.status,413)
+  const data=await backup()
+  const many=changeBackup(data,`WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x<100001)
+    INSERT INTO items(name,url,parent) SELECT 'Item '||x,'https://example.org/'||x,NULL FROM cnt`)
+  assert.equal((await upload('preview',many)).status,400)
+  const deep=changeBackup(data,`WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x<65)
+    INSERT INTO items(id,name,url,parent)
+    SELECT 1000000+x,'Folder '||x,NULL,CASE WHEN x=1 THEN NULL ELSE 1000000+x-1 END FROM cnt`)
+  assert.equal((await upload('preview',deep)).status,400)
+  // A backup made before credentialled URLs were rejected still restores.
+  const legacy=changeBackup(data,
+    "UPDATE items SET url='https://user:pass@example.org/' WHERE id=(SELECT min(id) FROM items WHERE url IS NOT NULL);"+
+    "UPDATE items SET name='Bad'||char(8238)||'Name' WHERE id=(SELECT min(id) FROM items WHERE url IS NULL)")
+  const {token}=await preview(legacy)
+  assert.equal((await restore(legacy,token)).status,200)
+  assert.ok((await items()).some(item=>item.url==='https://user:pass@example.org/'))
+  assert.ok((await items()).some(item=>item.name==='Bad\u202eName'))
+})

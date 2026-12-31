@@ -5,7 +5,7 @@ const id={type:'integer',minimum:1}
 const parent={...id,nullable:true,description:'Folder ID, or null for Home.'}
 const position={...id,description:'Position on the page, starting at 1.'}
 const name={...string,maxLength:100,description:'Display name, up to 100 characters.'}
-const url={...string,nullable:true,maxLength:4096,description:'HTTP or HTTPS URL. Use null for a folder.'}
+const url={...string,nullable:true,maxLength:4096,description:'HTTP or HTTPS URL without embedded credentials. Use null for a folder.'}
 const image={...string,nullable:true,description:'Built-in /icons/{slug}.svg path or PNG, JPEG or WebP data URL.'}
 const imageSource={...string,nullable:true,enum:['library','dashboard-icons','google-favicon','chrome-favicon','duckduckgo','website','website-preview','brave','serpapi',null],
   description:'Use library for a manual SVG, chrome-favicon for an imported icon, an online source for a matched WebP or null for an upload.'}
@@ -40,7 +40,7 @@ function add(tag,method,path,summary,description,result,{requestBody,parameters,
   const responses={[status]:result,default:error}
   for(const code of errors) responses[code]={...error,description:{
     400:'Invalid request or data.',403:'Host or origin rejected.',404:'Item or icon not found.',
-    409:'Dashboard state changed. Refresh or preview again.',413:'Request body too large.',415:'Incorrect Content-Type.'
+    409:'Dashboard state changed. Refresh or preview again.',413:'Request body too large.',415:'Incorrect Content-Type.',429:'Too many logo lookups are already running.'
   }[code]}
   docs.paths[path]??={}
   docs.paths[path][method]={tags:[tag],summary,description,parameters,requestBody,responses,'x-confirm':confirm}
@@ -114,9 +114,9 @@ add(icons,'post','/api/suggest','Suggest a name and artwork',
       searchProvider:{...string,enum:['','brave','serpapi'],description:'Opt-in fallback for manual online logo lookup.'},
       searchTerm:{...string,maxLength:80,description:'Public brand name to force extra image search.'},
       verify:{type:'boolean',description:'Allow an additional AI request with the shortlisted thumbnails during online lookup.'},
-      online:{type:'boolean',default:false,description:'Allow direct lookup in auto mode without AI keys.'},refresh:{type:'boolean',description:'Bypass cached logo suggestions.'},kind:{...string,enum:['link','folder'],default:'link',description:'Link or folder. Defaults to link.'},name,url,
+      online:{type:'boolean',default:false,description:'Allow direct lookup in auto mode without AI keys.'},refresh:{type:'boolean',description:'Bypass cached logo suggestions.'},kind:{...string,enum:['link','folder'],default:'link',description:'Link or folder. Defaults to link.'},name,url:{...url,description:'HTTP or HTTPS URL to inspect. Credentials, paths, queries and fragments are not sent to providers or stored.'},
       image:{...string,nullable:true,description:'Optional PNG, JPEG or WebP data URL.'}}},{kind:'link',name:'Python',url:'https://python.org'}),
-    errors:writeErrors,confirm:'Matching may contact the public website and logo services, send the registered domain, name and image to your AI provider and use paid quota. Continue?'})
+    errors:[...writeErrors,429],confirm:'Matching may contact the public website and logo services, send the registered domain, name and image to your AI provider and use paid quota. Continue?'})
 
 add('Settings','get','/api/settings','Read appearance settings','Returns the shared title, theme, tile limit and link target.',
   response('Current settings.',appearance,settings))

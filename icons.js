@@ -1,4 +1,4 @@
-import {publicDomain} from './discovery.js'
+import {publicDomain,readLimited} from './discovery.js'
 import {findArtwork} from './artwork.js'
 import {randomUUID} from 'node:crypto'
 import {sites} from './public/sites.js'
@@ -151,21 +151,30 @@ class SuggestionError extends Error {}
 
 async function post(url,headers,body,trace,signal){
   logMatching('ai.request',trace)
+  // Never follow a redirect with provider credentials attached, and never
+  // buffer an unbounded provider response.
   const response=await fetch(url,{
-    method:'POST',signal,
+    method:'POST',signal,redirect:'error',
     headers:{...headers,'Content-Type':'application/json'},
     body:JSON.stringify(body)
   })
   trace.httpStatus=response.status
+  const text=await readLimited(response,1024*1024).then(bytes=>bytes.toString('utf8')).catch(error=>{
+    if(signal?.aborted) throw signal.reason
+    return null
+  })
+  let parsed=null
+  try{parsed=text?JSON.parse(text):null}catch{}
   if(!response.ok){
-    const {error} = await response.json().catch(()=>null) || {}
+    const error=parsed?.error
     if(error?.code==='invalid_api_key' || (Array.isArray(error?.details) && error.details.some(d=>d?.reason==='API_KEY_INVALID'))){
       throw new SuggestionError('invalid_api_key')
     }
     const reasons={400:'bad_request',401:'unauthorized',403:'forbidden',404:'not_found',429:'rate_limited'}
     throw new SuggestionError(reasons[response.status] || 'http_error')
   }
-  return response.json()
+  if(!parsed) throw new SuggestionError('invalid_json')
+  return parsed
 }
 
 async function gemini(prompt,image,trace,signal){

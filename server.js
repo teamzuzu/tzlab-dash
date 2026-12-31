@@ -79,8 +79,11 @@ function transaction(write){
 function check(ok,message='Invalid item',status=400){
   if(!ok) throw Object.assign(new Error(message),{status})
 }
-function validateSettings({title,theme,tilesPerRow=readSettings.get().tilesPerRow,linkTarget=readSettings.get().linkTarget}){
-  check(typeof title==='string' && title.trim() && title.length<=80 && !/[\x00-\x1F]/.test(title),'Enter a dashboard title of 1 to 80 characters.')
+// Control and bidirectional-formatting characters can make a shared tile
+// or title visually impersonate another one.
+const unsafeText=/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/
+function validateSettings({title,theme,tilesPerRow=readSettings.get().tilesPerRow,linkTarget=readSettings.get().linkTarget},legacy=false){
+  check(typeof title==='string' && title.trim() && title.length<=80 && (legacy || !unsafeText.test(title)),'Enter a dashboard title of 1 to 80 characters.')
   check(theme==='light' || theme==='dark','Choose a light or dark theme.')
   check(Number.isInteger(tilesPerRow) && tilesPerRow>=2 && tilesPerRow<=12,'Choose between 2 and 12 tiles per row.')
   check(['new','same'].includes(linkTarget),'Choose a new tab or the same tab.')
@@ -88,17 +91,27 @@ function validateSettings({title,theme,tilesPerRow=readSettings.get().tilesPerRo
 }
 async function readJSON(req,limit=500000){
   check(req.headers['content-type']?.split(';')[0]==='application/json','Expected JSON',415)
-  let body=''
-  req.setEncoding('utf8')
+  // Count bytes, not UTF-16 code units, so multibyte text cannot expand
+  // the request well past the documented limit.
+  const chunks=[]
+  let size=0
   for await(const part of req){
-    body+=part
-    check(body.length<limit,'Request too large',413)
+    size+=part.length
+    check(size<limit,'Request too large',413)
+    chunks.push(part)
   }
-  return JSON.parse(body) || {}
+  return JSON.parse(Buffer.concat(chunks).toString('utf8')) || {}
 }
-function validateFields({name,url,image,imageSource,backgroundColor},suggestion=false){
-  check(typeof name==='string' && (suggestion || name.trim()) && name.length<=100,'Enter a name')
+function validateFields({name,url,image,imageSource,backgroundColor},suggestion=false,legacy=false){
+  check(typeof name==='string' && (suggestion || name.trim()) && name.length<=100 && (legacy || !unsafeText.test(name)),'Enter a name')
   check(url===null || (typeof url==='string' && url.length<=4096 && /^https?:\/\//i.test(url) && URL.canParse(url)),'Enter a valid HTTP or HTTPS address')
+  // Suggestions may inspect a credentialled address without storing it, and
+  // older backups may already contain one. New and edited bookmarks may not:
+  // credentials would otherwise sit in SQLite, exports and tile links.
+  if(url && !suggestion && !legacy){
+    const parsed=new URL(url)
+    check(!parsed.username && !parsed.password,'Remove credentials from the website address')
+  }
   check(backgroundColor===null || (url && typeof backgroundColor==='string' && /^#[0-9a-f]{6}$/i.test(backgroundColor)),'Invalid link background colour')
   const isIcon=!suggestion && typeof image==='string' && image.startsWith('/icons/') && image.endsWith('.svg') && files.has(image.slice(7,-4))
   check(image===null || isIcon || (typeof image==='string' && /^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/]+=*$/.test(image)),'Invalid image')
@@ -106,6 +119,7 @@ function validateFields({name,url,image,imageSource,backgroundColor},suggestion=
 }
 
 const importLimit=128*1024*1024
+let activeSuggestions=0
 const instance=randomUUID()
 const dashboardRevision=db.prepare('SELECT total_changes() AS changes, data_version FROM pragma_data_version')
 const descendantCounts=db.prepare(`
@@ -159,8 +173,12 @@ function inspectBackup(path){
     if(settings){
       const saved=source.prepare('SELECT * FROM settings LIMIT 2').all()
       check(saved.length===1 && saved[0].id===1,'Invalid dashboard settings.')
-      appearance=validateSettings(saved[0])
+      appearance=validateSettings(saved[0],true)
     }
+    // Bound the work a crafted backup can make the server and browser do.
+    // The file-size limit alone allows millions of tiny rows.
+    check(source.prepare('SELECT count(*) AS count FROM items').get().count<=100000,
+      'This backup contains too many items.')
     // A folder can be older than its parent. Walk from Home so parents
     // are inserted first and unreachable rows (cycles or orphans) fail.
     const children=new Map()
@@ -172,16 +190,22 @@ function inspectBackup(path){
       check(row.position===null || (Number.isSafeInteger(row.position) && row.position>0),'Invalid tile position.')
       check(Number.isSafeInteger(row.id) && row.id>0 && row.id<Number.MAX_SAFE_INTEGER,'Invalid item ID.')
       check(row.image===null || row.image.length<500000,'Image too large.')
-      validateFields(row)
+      validateFields(row,false,true)
       if(!children.has(row.parent)) children.set(row.parent,[])
       children.get(row.parent).push(row)
     }
     const rows=children.get(null) || []
+    const depths=new Map(rows.map(row=>[row.id,1]))
     let folders=0
     for(const row of rows){
       if(row.url!==null) continue
       folders++
-      for(const child of children.get(row.id) || []) rows.push(child)
+      for(const child of children.get(row.id) || []){
+        const depth=depths.get(row.id)+1
+        check(child.url!==null || depth<=64,'This backup contains folders nested too deeply.')
+        depths.set(child.id,depth)
+        rows.push(child)
+      }
     }
     check(rows.length===savedRows.length,'Invalid folder structure.')
     return {rows,appearance,counts:{folders,links:rows.length-folders}}
@@ -351,7 +375,7 @@ export const server = createServer(async (req,res)=>{
       check(/^\/(?:favicon\.svg|hills\.svg|index\.html|style\.css|app\.js|bookmarks\.js|sites\.js|docs\.(?:html|css|js))$/.test(file),'Not found',404)
       const data = await readFile(new URL('./public'+file,import.meta.url))
       if(file.endsWith('.html')){
-        const {title,theme,tilesPerRow,linkTarget}=validateSettings(readSettings.get())
+        const {title,theme,tilesPerRow,linkTarget}=validateSettings(readSettings.get(),true)
         const escaped=title.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
         res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'})
         return res.end(data.toString().replace('data-theme="light"','data-theme="'+theme+'"').replace('{{tilesPerRow}}',tilesPerRow).replace('{{linkTarget}}',linkTarget).replaceAll('{{title}}',()=>escaped))
@@ -403,7 +427,13 @@ export const server = createServer(async (req,res)=>{
       check(['','brave','serpapi'].includes(searchProvider) && typeof verify==='boolean','Invalid logo options')
       check(typeof searchTerm==='string' && (!searchTerm || (searchProvider && /^[\p{L}\p{N} &+’-]{1,80}$/u.test(searchTerm))),'Enter a public brand name without a URL')
       check(typeof refresh==='boolean','Invalid refresh option')
-      return json(await suggest({name,url,image,kind,online:body.online===true,refresh,searchProvider,searchTerm:searchTerm.trim(),verify},shutdown.signal))
+      // Each suggestion can fan out to an AI provider and several logo
+      // services. Bound parallel work and paid-quota use.
+      check(activeSuggestions<4,'Too many logo lookups are already running. Try again shortly.',429)
+      activeSuggestions++
+      try{
+        return json(await suggest({name,url,image,kind,online:body.online===true,refresh,searchProvider,searchTerm:searchTerm.trim(),verify},shutdown.signal))
+      }finally{activeSuggestions--}
     }
     check(parent===null || (Number.isSafeInteger(parent) && find.get(parent)?.url===null),'Folder missing')
     if(id){

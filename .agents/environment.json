@@ -1,0 +1,3 @@
+{
+  "install": "npm ci --ignore-scripts --no-audit --no-fund && (command -v actionlint >/dev/null || ! command -v go >/dev/null || go install github.com/rhysd/actionlint/cmd/actionlint@latest)"
+}

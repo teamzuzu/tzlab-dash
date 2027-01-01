@@ -289,15 +289,32 @@ function restoreDatabase(rows,appearance){
   // IDs (in original ID order, parents rewritten through the same map);
   // ordinary restores keep their IDs unchanged.
   const remapped=new Map()
+  const positions=new Map()
   if(maxId>Number.MAX_SAFE_INTEGER-2*maxItems){
     ;[...rows].sort((a,b)=>a.id-b.id).forEach((row,index)=>remapped.set(row.id,index+1))
+    // Display order is coalesce(position,id),id, so a NULL position sorts
+    // by ID: remapping a near-limit ID to a small one would move that tile
+    // ahead of siblings with explicit positions. Freeze each sibling
+    // group's original order as explicit one-based positions instead.
+    // They also make display order independent of insertion order, so
+    // rows can stay in traversal order (parents before children) here
+    // regardless of the order any other restore change inserts them in.
+    const groups=new Map()
+    for(const row of rows){
+      if(!groups.has(row.parent)) groups.set(row.parent,[])
+      groups.get(row.parent).push(row)
+    }
+    for(const group of groups.values()){
+      group.sort((a,b)=>(a.position??a.id)-(b.position??b.id)||a.id-b.id)
+        .forEach((row,index)=>positions.set(row.id,index+1))
+    }
   }
   const restoredId=id=>remapped.get(id)??id
   transaction(()=>{
     db.exec('DELETE FROM items')
     for(const {id,name,url,parent,image,imageSource,position,backgroundColor} of rows){
       restore.run(restoredId(id),name,url,parent===null?null:restoredId(parent),
-        image,imageSource,position,backgroundColor)
+        image,imageSource,positions.get(id)??position,backgroundColor)
     }
     if(appearance) saveSettings.run(appearance.title,appearance.theme,appearance.tilesPerRow,appearance.linkTarget)
     // DELETE never lowers sqlite_sequence, so reset it to the restored

@@ -660,6 +660,45 @@ test('restore rejects near-maximum IDs and oversized positions but remaps the bo
   assert.deepEqual(await items(),original)
 })
 
+test('remapping near-limit IDs preserves sibling order with mixed NULL and explicit positions',async()=>{
+  const original=await items()
+  const data=await backup()
+  const boundaryId=Number.MAX_SAFE_INTEGER-100000
+  // Display order is coalesce(position,id),id, so Third's NULL position
+  // sorts by its near-limit ID, after First and Second. Remapping Third
+  // to a small ID must not move it ahead of their explicit positions.
+  const crafted=changeBackup(data,`DELETE FROM items;
+    INSERT INTO items(id,name,url,parent,position) VALUES (41,'First','https://first.example/',NULL,3);
+    INSERT INTO items(id,name,url,parent,position) VALUES (42,'Second','https://second.example/',NULL,4);
+    INSERT INTO items(id,name,url,parent,position) VALUES (${boundaryId},'Third','https://third.example/',NULL,NULL)`)
+  assert.equal((await restore(crafted,(await preview(crafted)).token)).status,200)
+  const home=async()=>(await items()).filter(item=>item.parent===null).map(item=>item.name)
+  assert.deepEqual(await home(),['First','Second','Third'])
+  assert.deepEqual((await items()).map(item=>item.id).sort((a,b)=>a-b),[1,2,3])
+  // The preserved order is stored, not just displayed: a second
+  // export/restore (now with small IDs, so no remapping) keeps it.
+  const exported=await backup()
+  assert.equal((await restore(exported,(await preview(exported)).token)).status,200)
+  assert.deepEqual(await home(),['First','Second','Third'])
+  // Each sibling group is ordered separately, including folder children.
+  const nested=changeBackup(data,`DELETE FROM items;
+    INSERT INTO items(id,name,url,parent,position) VALUES (41,'Folder',NULL,NULL,1);
+    INSERT INTO items(id,name,url,parent,position) VALUES (42,'Nested first','https://nested-first.example/',41,10);
+    INSERT INTO items(id,name,url,parent,position) VALUES (43,'Nested second','https://nested-second.example/',41,11);
+    INSERT INTO items(id,name,url,parent,position) VALUES (${boundaryId},'Nested third','https://nested-third.example/',41,NULL)`)
+  assert.equal((await restore(nested,(await preview(nested)).token)).status,200)
+  const folder=(await items()).find(item=>item.name==='Folder')
+  assert.deepEqual((await items()).filter(item=>item.parent===folder.id).map(item=>item.name),
+    ['Nested first','Nested second','Nested third'])
+  const nestedExport=await backup()
+  assert.equal((await restore(nestedExport,(await preview(nestedExport)).token)).status,200)
+  const restoredFolder=(await items()).find(item=>item.name==='Folder')
+  assert.deepEqual((await items()).filter(item=>item.parent===restoredFolder.id).map(item=>item.name),
+    ['Nested first','Nested second','Nested third'])
+  assert.equal((await restore(data,(await preview(data)).token)).status,200)
+  assert.deepEqual(await items(),original)
+})
+
 test('restore resets the ID sequence, recovering a poisoned dashboard via an empty backup',async()=>{
   const original=await items()
   const data=await backup()

@@ -6,7 +6,7 @@ const parent={...id,nullable:true,description:'Folder ID, or null for Home.'}
 const position={...id,description:'Position on the page, starting at 1.'}
 const name={...string,maxLength:100,description:'Display name, up to 100 characters.'}
 const url={...string,nullable:true,maxLength:4096,description:'HTTP or HTTPS URL without embedded credentials. Use null for a folder.'}
-const image={...string,nullable:true,description:'Built-in /icons/{slug}.svg path or PNG, JPEG or WebP data URL.'}
+const image={...string,nullable:true,maxLength:500000,description:'Built-in /icons/{slug}.svg path or PNG, JPEG or WebP data URL of at most 500,000 bytes.'}
 const imageSource={...string,nullable:true,enum:['library','dashboard-icons','google-favicon','chrome-favicon','duckduckgo','website','website-preview','brave','serpapi',null],
   description:'Use library for a manual SVG, chrome-favicon for an imported icon, an online source for a matched WebP or null for an upload.'}
 const backgroundColor={...string,nullable:true,pattern:'^#[0-9a-fA-F]{6}$',description:'Link tile colour in #RRGGBB format. Use null for automatic colour.'}
@@ -53,7 +53,7 @@ docs.components={schemas:{BookmarkEntry:{oneOf:[
   object({name,children:array(bookmarkEntry)})
 ]}}}
 add(bookmarks,'post','/api/bookmarks/import','Import bookmarks',
-  'Append a tree of links and folders atomically. Skip matching URLs across the dashboard and within this batch by default. Omit empty folders. Up to 5,001 entries and 33 folder levels including the optional enclosing folder, within the dashboard limits of 100,000 items and 64 folder levels. Only one bookmark import runs at a time, and a dashboard change while favicons are decoded returns 409 with nothing saved.',
+  'Append a tree of links and folders atomically. Skip matching URLs across the dashboard and within this batch by default. Omit empty folders. Up to 5,001 entries and 33 folder levels including the optional enclosing folder, within the dashboard limits of 100,000 items, 64 folder levels, 96 MiB of stored bookmark text and images and 120 MiB of SQLite pages. Only one bookmark import runs at a time, and a dashboard change while favicons are decoded returns 409 with nothing saved.',
   response('Added links and folders, and skipped URLs.',object({...totals,duplicates:{type:'integer'}}),{links:1,folders:1,duplicates:0}),{
     requestBody:body(object({entries:{...array(bookmarkEntry),description:'Links with name and url, or folders with name and a children array.'},parent,skipDuplicates:{type:'boolean',default:true,description:'Skip repeated URLs, including existing bookmarks.'}},['entries']),
       {entries:[{name:'Reading',children:[{name:'Example',url:'https://example.org'}]}],parent:null,skipDuplicates:true}),
@@ -62,12 +62,12 @@ add(bookmarks,'get','/api/items','List bookmarks and folders',
   'Returns all items. Filter the result by parent to see a page in its saved order. A matchedImage is a suggested display override, separate from the stored image.',
   response('Items in display order.',array(object({id,...fields,matchedImage:string},Object.keys(item.properties))),[saved]))
 add(bookmarks,'post','/api/items','Create a bookmark or folder',
-  'Omit url to create a folder. New tiles appear at the end of the page. The dashboard holds at most 100,000 items with folders nested at most 64 levels deep. Keep the JSON body under 500,000 characters.',
+  'Omit url to create a folder. New tiles appear at the end of the page. The dashboard holds at most 100,000 items with folders nested at most 64 levels deep, 96 MiB of stored bookmark text and images and 120 MiB of SQLite pages. Keep the JSON body under 524,288 bytes.',
   response('Created item.',item,saved),{
     status:201,requestBody:body(object(fields,['name']),sample),errors:writeErrors,
     confirm:'Create this item on the shared dashboard?'})
 add(bookmarks,'put','/api/items/{id}','Edit or move a tile',
-  'Include the existing name, URL, image and imageSource to keep them, including unchanged legacy values. Omit parent and backgroundColor to retain those values. Move links or folders, excluding a folder’s own subtree and beyond 64 folder levels. The item type cannot change. Keep the JSON body under 500,000 characters.',
+  'Include the existing name, URL, image and imageSource to keep them, including unchanged legacy values. Omit parent and backgroundColor to retain those values. Move links or folders, excluding a folder’s own subtree and beyond 64 folder levels. The item type cannot change. Keep the JSON body under 524,288 bytes; a stored image sent back unchanged always fits.',
   response('Updated item.',item,saved),{
     parameters:params,requestBody:body(object({...fields,position},['name']),sample),errors:[...writeErrors,404],
     confirm:'Replace the saved fields for this tile? Omitted images will be cleared.'})
@@ -106,16 +106,16 @@ add(icons,'get','/api/suggest','Check the matching provider',
   'Checks configuration without contacting a provider or revealing credentials.',
   response('Active provider.',object({provider:{...string,enum:['local','openai','gemini']},directLookup:{type:'boolean'},searchProviders:array(string)}),{provider:'local',directLookup:true,searchProviders:[]}))
 add(icons,'post','/api/suggest','Suggest a name and artwork',
-  'Provide a name, URL or raster image. Folders use a category icon and no URL. For an online match, keep the returned image and imageSource together. Otherwise use /icons/{icon}.svg. This does not save a bookmark.',
+  'Provide a name, URL or raster image. Folders use a category icon and no URL. For an online match, keep the returned image and imageSource together. Otherwise use /icons/{icon}.svg. Paid AI and image-search calls are rate-limited; a limited call falls back without contacting the provider and reports rateLimited. Failed suggestions are cached for one minute. This does not save a bookmark.',
   response('Suggested artwork.',object({name,icon:string,status:{...string,enum:['offline','direct','ai','unavailable']},provider:string,
     image,imageSource,alternative:object({image,imageSource}),alternatives:array(object({image,imageSource})),
-    cached:{type:'boolean'},lookupReason:string,searchStatus:string,verification:{...string,enum:['matched','uncertain','failed']}},['name','icon','status']),{name:'Python',icon:'local-python',status:'offline'}),{
+    cached:{type:'boolean'},rateLimited:{type:'boolean'},retryAfterSeconds:{type:'integer'},lookupReason:string,searchStatus:string,verification:{...string,enum:['matched','uncertain','failed']}},['name','icon','status']),{name:'Python',icon:'local-python',status:'offline'}),{
     requestBody:body({type:'object',properties:{
       searchProvider:{...string,enum:['','brave','serpapi'],description:'Opt-in fallback for manual online logo lookup.'},
       searchTerm:{...string,maxLength:80,description:'Public brand name to force extra image search.'},
       verify:{type:'boolean',description:'Allow an additional AI request with the shortlisted thumbnails during online lookup.'},
       online:{type:'boolean',default:false,description:'Allow direct lookup in auto mode without AI keys.'},refresh:{type:'boolean',description:'Bypass cached logo suggestions.'},kind:{...string,enum:['link','folder'],default:'link',description:'Link or folder. Defaults to link.'},name,url:{...url,description:'HTTP or HTTPS URL to inspect. Credentials, paths, queries and fragments are not sent to providers or stored.'},
-      image:{...string,nullable:true,description:'Optional PNG, JPEG or WebP data URL.'}}},{kind:'link',name:'Python',url:'https://python.org'}),
+      image:{...string,nullable:true,maxLength:500000,description:'Optional PNG, JPEG or WebP data URL of at most 500,000 bytes.'}}},{kind:'link',name:'Python',url:'https://python.org'}),
     errors:[...writeErrors,429],confirm:'Matching may contact the public website and logo services, send the registered domain, name and image to your AI provider and use paid quota. Continue?'})
 
 add('Settings','get','/api/settings','Read appearance settings','Returns the shared title, theme, tile limit and link target.',
@@ -128,7 +128,7 @@ add('Database','get','/api/database/export','Download a backup',
   'Downloads a SQLite snapshot containing all links, folders, images and appearance settings. Keep the file private. Only one database export, preview or restore runs at a time; concurrent requests return 429.',
   response('SQLite file.',binary,undefined,'application/vnd.sqlite3'),{errors:[429]})
 add('Database','post','/api/database/preview','Review a backup',
-  'Upload a TZLab Dash SQLite file up to 128 MiB. Review the counts and copy the token for import. Older backups may have null appearance settings. No data is changed. Returns 429 while another database operation is running.',
+  'Upload a TZLab Dash SQLite file up to 128 MiB containing at most 96 MiB of stored bookmark text and images. Review the counts and copy the token for import. Older backups may have null appearance settings. No data is changed. Returns 429 while another database operation is running.',
   response('Backup details and confirmation token.',object({...totals,appearance:{...appearance,nullable:true},current:object(totals),token:string}),
     {...counts,appearance:settings,current:counts,token:'<confirmation token>'}),{requestBody:backup,errors:[...writeErrors,429]})
 add('Database','post','/api/database/import','Restore a backup',

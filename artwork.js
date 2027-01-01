@@ -98,7 +98,7 @@ async function searchThumbnails(provider,query,signal){
 }
 
 const reasons=new Set(['non_public_address','blocked_url','blocked_redirect','too_large','unsafe_svg'])
-export async function findArtwork({logoSlug,domain},log,signal,bookmarkDomain,{searchProvider,searchTerm}={}){
+export async function findArtwork({logoSlug,domain},log,signal,bookmarkDomain,{searchProvider,searchTerm,allowSearch}={}){
   const timeout=AbortSignal.timeout(5000)
   const lookupSignal=signal?AbortSignal.any([signal,timeout]):timeout
   function failed(source,error){
@@ -174,6 +174,10 @@ export async function findArtwork({logoSlug,domain},log,signal,bookmarkDomain,{s
       const deadline=AbortSignal.timeout(6500)
       const searchSignal=signal?AbortSignal.any([signal,deadline]):deadline
       try{
+        // Image search may use paid quota; the caller gates it through the
+        // same limit as AI calls. Denial looks like provider rate limiting.
+        const paid=allowSearch?.()
+        if(paid && !paid.ok) throw Error('rate_limited')
         const urls=await searchThumbnails(searchProvider,(searchTerm || site)+' official logo',searchSignal)
         const extra=await Promise.all(urls.map(url=>load(searchProvider,
           ()=>fetch(url,{signal:searchSignal,redirect:'error'}),searchTerm?160:-90)))

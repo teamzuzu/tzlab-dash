@@ -67,10 +67,19 @@ function placeItem(id,parent,position){
   ids.forEach((itemId,index)=>setPosition.run(index+1,itemId))
   return position
 }
-function transaction(write){
+function transaction(write,allowNonGrowing=true,message='The dashboard is too large to back up safely. Delete or shrink some tiles before adding more.'){
+  const before=databaseBytes()
   db.exec('BEGIN IMMEDIATE')
   try{
     write()
+    // Check live page usage inside the transaction, so a write that
+    // would push the exported backup over the page budget (see
+    // maxDatabaseBytes) rolls back instead of committing. Writes that
+    // do not grow page usage stay allowed on a legacy dashboard already
+    // over budget, so it can be shrunk back under it; restore passes
+    // false, so a restored dashboard always fits the budget.
+    const after=databaseBytes()
+    check(after<=maxDatabaseBytes || (allowNonGrowing && after<=before),message)
     db.exec('COMMIT')
   }catch(error){
     db.exec('ROLLBACK')
@@ -90,7 +99,24 @@ function validateSettings({title,theme,tilesPerRow=readSettings.get().tilesPerRo
   check(['new','same'].includes(linkTarget),'Choose a new tab or the same tab.')
   return {title:title.trim(),theme,tilesPerRow,linkTarget}
 }
-async function readJSON(req,limit=500000){
+const importLimit=128*1024*1024
+// A stored image may be up to 500,000 bytes. The JSON body limit leaves
+// room for that image plus the longest name and URL, so any stored image
+// can be sent back unchanged when editing other fields. Images in older
+// backups (under 500,000 bytes) therefore remain editable too.
+const maxImageBytes=500000
+const maxBodyBytes=512*1024
+// Aggregate budget for stored bookmark text and images, enforced on
+// create, edit, bookmark import and restore.
+const maxStoredBytes=96*1024*1024
+// Logical bytes alone do not bound the exported file: a row just over
+// half a SQLite page occupies a whole leaf page, so about 70 MiB of
+// such rows exports as about 137 MiB, over the 128 MiB restore limit.
+// Also bound live page usage, checked in transaction() on every write,
+// with margin below the restore limit for schema and interior pages,
+// so an exported backup stays small enough to restore again.
+const maxDatabaseBytes=120*1024*1024
+async function readJSON(req,limit=maxBodyBytes){
   check(req.headers['content-type']?.split(';')[0]==='application/json','Expected JSON',415)
   // Count bytes, not UTF-16 code units, so multibyte text cannot expand
   // the request well past the documented limit.
@@ -118,12 +144,12 @@ function validateFields({name,url,image,imageSource,backgroundColor},suggestion=
     check(!parsed.username && !parsed.password,'Remove credentials from the website address')
   }
   check(backgroundColor===null || (url && typeof backgroundColor==='string' && /^#[0-9a-f]{6}$/i.test(backgroundColor)),'Invalid link background colour')
+  check(typeof image!=='string' || Buffer.byteLength(image)<=maxImageBytes,'Image too large.')
   const isIcon=!suggestion && typeof image==='string' && image.startsWith('/icons/') && image.endsWith('.svg') && files.has(image.slice(7,-4))
   check(image===null || isIcon || (typeof image==='string' && /^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/]+=*$/.test(image)),'Invalid image')
   check(imageSource===null || (isIcon && imageSource==='library') || (!suggestion && imageSources.includes(imageSource) && image?.startsWith('data:image/webp;base64,')),'Invalid image source')
 }
 
-const importLimit=128*1024*1024
 // The dashboard is unauthenticated, so keep other sites from framing it,
 // embedding its assets or learning its address from outbound links. Inline
 // styles are still needed for the tile layout and artwork positioning.
@@ -144,6 +170,30 @@ const countItems=db.prepare('SELECT count(*) AS count FROM items')
 function checkCapacity(additional){
   check(countItems.get().count+additional<=maxItems,
     'The dashboard can contain at most 100,000 items. Delete something before adding more.')
+}
+const byteLength=value=>value?Buffer.byteLength(value):0
+function storedBytes({name,url,image,imageSource,backgroundColor}){
+  return byteLength(name)+byteLength(url)+byteLength(image)+byteLength(imageSource)+byteLength(backgroundColor)
+}
+// length() counts characters for TEXT, so cast to BLOB for byte counts.
+const totalStoredBytes=db.prepare(`SELECT coalesce(sum(
+  length(cast(name as blob))+coalesce(length(cast(url as blob)),0)+
+  coalesce(length(cast(image as blob)),0)+coalesce(length(cast(imageSource as blob)),0)+
+  coalesce(length(cast(backgroundColor as blob)),0)),0) AS bytes FROM items`)
+// Export uses VACUUM INTO, which drops freelist pages and compacts
+// fragmented ones, so live used pages bound the exported size. Counting
+// fragmented pages is conservative: it can only reject a write whose
+// export would have fitted, never allow one whose export would not.
+const databaseSize=db.prepare(`SELECT (page_count-freelist_count)*page_size AS bytes
+  FROM pragma_page_count(),pragma_freelist_count(),pragma_page_size()`)
+const databaseBytes=()=>databaseSize.get().bytes
+function checkStoredBytes(next,current){
+  // A dashboard already over budget (written before this limit existed)
+  // can still be edited, as long as the edit does not grow stored data;
+  // exact unchanged legacy values therefore stay editable and tiles can
+  // be shrunk back under the budget.
+  check(next<=maxStoredBytes || next<=current,
+    'The dashboard can store at most 96 MiB of bookmark text and images. Delete or shrink some tiles before adding more.')
 }
 function folderDepth(id){
   let depth=0
@@ -244,6 +294,7 @@ function inspectBackup(path){
     // are inserted first and unreachable rows (cycles or orphans) fail.
     const children=new Map()
     const savedRows=source.prepare('SELECT * FROM items ORDER BY id').all()
+    let stored=0
     for(const row of savedRows){
       if(items.sql===legacy) row.imageSource=null
       if(items.sql===legacy || items.sql===unordered) row.position=null
@@ -254,11 +305,13 @@ function inspectBackup(path){
       // IDs near this limit are remapped on restore (see restoreDatabase).
       check(row.position===null || (Number.isSafeInteger(row.position) && row.position>0 && row.position<=maxItems),'Invalid tile position.')
       check(Number.isSafeInteger(row.id) && row.id>0 && row.id<=Number.MAX_SAFE_INTEGER-maxItems,'Invalid item ID.')
-      check(row.image===null || row.image.length<500000,'Image too large.')
       validateFields(row,false,true)
+      stored+=storedBytes(row)
       if(!children.has(row.parent)) children.set(row.parent,[])
       children.get(row.parent).push(row)
     }
+    check(stored<=maxStoredBytes,
+      'This backup contains more than 96 MiB of bookmark text and images, so it cannot be restored.')
     const rows=children.get(null) || []
     const depths=new Map(rows.map(row=>[row.id,1]))
     let folders=0
@@ -282,7 +335,10 @@ function inspectBackup(path){
 
 function restoreDatabase(rows,appearance){
   const restore=db.prepare('INSERT INTO items(id,name,url,parent,image,imageSource,position,backgroundColor) VALUES (?,?,?,?,?,?,?,?)')
-  const maxId=rows.reduce((max,row)=>Math.max(max,row.id),0)
+  // Insert in ascending ID order to avoid page splits on large restores.
+  // The remapping below preserves this order even for near-limit IDs.
+  const ordered=[...rows].sort((a,b)=>a.id-b.id)
+  const maxId=ordered.at(-1)?.id??0
   // Accepted IDs can still be too near the restore limit: filling the
   // dashboard from there would generate IDs above it, so the next export
   // would fail its own preview. Remap such restores to small sequential
@@ -291,14 +347,11 @@ function restoreDatabase(rows,appearance){
   const remapped=new Map()
   const positions=new Map()
   if(maxId>Number.MAX_SAFE_INTEGER-2*maxItems){
-    ;[...rows].sort((a,b)=>a.id-b.id).forEach((row,index)=>remapped.set(row.id,index+1))
+    ordered.forEach((row,index)=>remapped.set(row.id,index+1))
     // Display order is coalesce(position,id),id, so a NULL position sorts
     // by ID: remapping a near-limit ID to a small one would move that tile
     // ahead of siblings with explicit positions. Freeze each sibling
     // group's original order as explicit one-based positions instead.
-    // They also make display order independent of insertion order, so
-    // rows can stay in traversal order (parents before children) here
-    // regardless of the order any other restore change inserts them in.
     const groups=new Map()
     for(const row of rows){
       if(!groups.has(row.parent)) groups.set(row.parent,[])
@@ -310,20 +363,32 @@ function restoreDatabase(rows,appearance){
     }
   }
   const restoredId=id=>remapped.get(id)??id
-  transaction(()=>{
-    db.exec('DELETE FROM items')
-    for(const {id,name,url,parent,image,imageSource,position,backgroundColor} of rows){
-      restore.run(restoredId(id),name,url,parent===null?null:restoredId(parent),
-        image,imageSource,positions.get(id)??position,backgroundColor)
-    }
-    if(appearance) saveSettings.run(appearance.title,appearance.theme,appearance.tilesPerRow,appearance.linkTarget)
-    // DELETE never lowers sqlite_sequence, so reset it to the restored
-    // maximum (or clear it when empty). A previous dashboard's high IDs
-    // must not keep poisoning inserts after the restore.
-    db.exec("DELETE FROM sqlite_sequence WHERE name='items'")
-    const sequence=remapped.size||maxId
-    if(sequence) db.prepare("INSERT INTO sqlite_sequence(name,seq) VALUES ('items',?)").run(sequence)
-  })
+  // inspectBackup has already validated the rows as a reachable tree.
+  // Deleting with foreign keys on scans the whole table for children of
+  // every row (there is no parent index), which takes minutes for tens
+  // of thousands of large rows, so turn enforcement off for this
+  // synchronous replace and verify the references explicitly before
+  // committing. The pragma is a no-op inside a transaction, so toggle
+  // it outside; no other request can run while this synchronous code
+  // holds the connection.
+  db.exec('PRAGMA foreign_keys=OFF')
+  try{
+    transaction(()=>{
+      db.exec('DELETE FROM items')
+      for(const {id,name,url,parent,image,imageSource,position,backgroundColor} of ordered){
+        restore.run(restoredId(id),name,url,parent===null?null:restoredId(parent),
+          image,imageSource,positions.get(id)??position,backgroundColor)
+      }
+      check(!db.prepare('PRAGMA foreign_key_check').get(),'Invalid folder structure.')
+      if(appearance) saveSettings.run(appearance.title,appearance.theme,appearance.tilesPerRow,appearance.linkTarget)
+      // DELETE never lowers sqlite_sequence, so reset it to the restored
+      // maximum (or clear it when empty). A previous dashboard's high IDs
+      // must not keep poisoning inserts after the restore.
+      db.exec("DELETE FROM sqlite_sequence WHERE name='items'")
+      const sequence=remapped.size||maxId
+      if(sequence) db.prepare("INSERT INTO sqlite_sequence(name,seq) VALUES ('items',?)").run(sequence)
+    },false,'This backup would use more than 120 MiB of database pages, so it cannot be restored.')
+  }finally{db.exec('PRAGMA foreign_keys=ON')}
 }
 
 // Keep a few timestamped copies next to the database file so a restore can
@@ -481,6 +546,18 @@ async function importBookmarks({entries,parent=null,skipDuplicates=true}){
     check(JSON.stringify(dashboardRevision.get())===revision,
       'The dashboard changed while importing. Try the import again.',409)
     plan=prepare()
+    let added=0
+    const measure=nodes=>{
+      for(const node of nodes){
+        const icon=node.url && icons.get(node.favicon)
+        added+=storedBytes({name:node.name.trim(),url:node.url??null,image:icon||null,
+          imageSource:icon?'chrome-favicon':null,backgroundColor:null})
+        if(node.children) measure(node.children)
+      }
+    }
+    measure(plan.entries)
+    const current=totalStoredBytes.get().bytes
+    checkStoredBytes(current+added,current)
     save(plan.entries,parent)
   })
   return plan.counts
@@ -619,9 +696,22 @@ export const server = createServer(async (req,res)=>{
       // services. Bound parallel work and paid-quota use.
       check(activeSuggestions<4,'Too many logo lookups are already running. Try again shortly.',429)
       activeSuggestions++
+      // Abort outbound AI and artwork work when the client disconnects,
+      // not only on shutdown. The response 'close' event also fires after
+      // a normal reply, by which time the signal is no longer in use.
+      const client=new AbortController()
+      const disconnect=()=>client.abort()
+      if(res.destroyed) disconnect()
+      else res.once('close',disconnect)
       try{
-        return json(await suggest({name,url,image,kind,online:body.online===true,refresh,searchProvider,searchTerm:searchTerm.trim(),verify},shutdown.signal))
-      }finally{activeSuggestions--}
+        const result=await suggest({name,url,image,kind,online:body.online===true,refresh,searchProvider,searchTerm:searchTerm.trim(),verify},
+          AbortSignal.any([shutdown.signal,client.signal]))
+        if(!res.destroyed && !res.writableEnded) return json(result)
+      }finally{
+        activeSuggestions--
+        res.off('close',disconnect)
+      }
+      return
     }
     check(parent===null || (Number.isSafeInteger(parent) && find.get(parent)?.url===null),'Folder missing')
     if(id){
@@ -635,6 +725,9 @@ export const server = createServer(async (req,res)=>{
         checkPlacement(parent,height,folderDepth(id)+height-1)
       }
       transaction(()=>{
+        const current=totalStoredBytes.get().bytes
+        checkStoredBytes(current-storedBytes(find.get(id))+
+          storedBytes({name:name.trim(),url,image,imageSource,backgroundColor}),current)
         db.prepare('UPDATE items SET name=?,url=?,parent=?,image=?,imageSource=?,backgroundColor=? WHERE id=?').run(name.trim(),url,parent,image,imageSource,backgroundColor,id)
         if(parent!==item.parent || body.position!==undefined) placeItem(id,parent,body.position)
       })
@@ -642,7 +735,11 @@ export const server = createServer(async (req,res)=>{
     }
     checkCapacity(1)
     if(!url) checkPlacement(parent,1)
-    return json(find.get(insert.run(name.trim(),url,parent,image,imageSource,backgroundColor).lastInsertRowid),201)
+    const current=totalStoredBytes.get().bytes
+    checkStoredBytes(current+storedBytes({name:name.trim(),url,image,imageSource,backgroundColor}),current)
+    let created
+    transaction(()=>{created=insert.run(name.trim(),url,parent,image,imageSource,backgroundColor).lastInsertRowid})
+    return json(find.get(created),201)
   }catch(error){
     if(res.headersSent || res.destroyed || (shutdown.signal.aborted && error.code==='ECONNRESET')) return
     const status=error.status || (error instanceof SyntaxError?400:error.code==='ENOENT'?404:500)

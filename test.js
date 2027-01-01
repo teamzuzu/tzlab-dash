@@ -482,6 +482,21 @@ test('Media folders get colour video artwork without product lookup, even with a
   assert.equal(mock.mock.callCount(),0)
 })
 
+test('a folder named for a product gets its bundled logo without product lookup',async t=>{
+  const mock=t.mock.method(globalThis,'fetch',()=>{throw Error('Unexpected request')})
+  for(const provider of ['local','openai','gemini']){
+    process.env.AI_PROVIDER=provider
+    const result=await suggest({kind:'folder',name:'Github',url:null,online:true})
+    assert.equal(result.icon,'local-github')
+    assert.ok(files.has(result.icon))
+    assert.equal(result.name,'Github')
+  }
+  // Category titles keep their category artwork rather than a brand match.
+  assert.equal((await suggest({kind:'folder',name:'Work',url:null})).icon,'topic-briefcase')
+  assert.equal((await suggest({kind:'folder',name:'Code',url:null})).icon,'topic-code')
+  assert.equal(mock.mock.callCount(),0)
+})
+
 test('a folder ignores invented brands and downloads no product logos',async t=>{
   process.env.GEMINI_API_KEY='mock'
   const mock=t.mock.method(globalThis,'fetch',async()=>geminiResponse({

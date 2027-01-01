@@ -55,7 +55,9 @@ function filenameMatch(name,host){
   return byFilename(name) || byFilename(labels[0]) || byFilename(labels.at(-2) || '')
 }
 
-// Folder suggestions are limited to category artwork, even if a model returns a brand.
+// Folder suggestions use category artwork, even if a model returns a brand.
+// The exception is an exact bundled-logo match for the folder name itself,
+// so a folder called GitHub gets the GitHub logo rather than a generic folder.
 const folderTopics=new Map([
   ['media','video'],['movies','video'],['tv','video'],['videos','video'],
   ['audio','music'],['games','gamepad-2'],['work','briefcase'],['photos','camera'],
@@ -299,11 +301,13 @@ export async function suggest({name='',url,image,kind='link',online=false,refres
   const host=url?new URL(url).hostname.replace(/^www\./,''):''
   const domain=publicDomain(host)
   const site=domain?.split('.')[0] || host.split('.').at(-2) || host
-  const local=folder?null:filenameMatch(name,host)||match(name)||match(site)
   const label=name.trim().toLowerCase()
   const topic=folder && (folderTopics.get(label) || categories.find(c=>c===label))
+  // Category titles keep their category artwork; other folder names may
+  // match a bundled product logo exactly, just as link names do.
+  const local=folder?(!topic && match(name)):filenameMatch(name,host)||match(name)||match(site)
   const fallback=folder
-    ? {name,icon:folderIcon(topic||'folder')}
+    ? {name,icon:local?.icon||folderIcon(topic||'folder')}
     : {name:name||local?.name||site,icon:local?.icon||defaultIcon}
   const {provider,model,reason}=configuration()
   const trace={requestId:randomUUID(),kind,provider,model,hasImage:Boolean(image)}
@@ -320,7 +324,7 @@ export async function suggest({name='',url,image,kind='link',online=false,refres
     return response
   }
   const direct=online && directLookupEnabled() && !folder && !image && domain
-  if(!direct && (provider==='local' || (topic && !image))){
+  if(!direct && (provider==='local' || (folder && (topic || local) && !image))){
     return finish({...fallback,status:'offline'},{reason:reason||'folder_label'})
   }
 

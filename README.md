@@ -126,7 +126,7 @@ Click the bookmarklet on a website or choose the shortcut from Safari’s Share 
 
 ## Matching
 
-For folders, **Suggest folder icon** chooses a category instead of looking up a product logo. Common titles such as Media and Music use colour icons directly. Other titles can use AI to choose a category. To replace a previously suggested logo, edit the folder, click **Suggest folder icon**, then **Save**. Custom uploads are preserved.
+For folders, **Suggest folder icon** uses a bundled product logo when the folder name matches one exactly, such as GitHub. Otherwise it chooses a category instead of looking up a product logo. Common titles such as Media and Music use colour icons directly. Other titles can use AI to choose a category. To replace a previously suggested logo, edit the folder, click **Suggest folder icon**, then **Save**. Custom uploads are preserved.
 
 Without AI keys, default auto mode allows manual online lookup using the registered domain and a derived Dashboard Icons filename. IP addresses, single-label hosts and local suffixes stay offline in this mode.
 

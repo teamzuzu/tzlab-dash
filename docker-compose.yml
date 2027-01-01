@@ -20,6 +20,9 @@ services:
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
+      SUGGEST_PAID_BURST: ${SUGGEST_PAID_BURST:-30}
+      SUGGEST_PAID_PER_MINUTE: ${SUGGEST_PAID_PER_MINUTE:-10}
+      SUGGEST_PAID_PER_DAY: ${SUGGEST_PAID_PER_DAY:-300}
     volumes:
       - dashboard-data:/data
     healthcheck:

@@ -89,7 +89,19 @@ function validateSettings({title,theme,tilesPerRow=readSettings.get().tilesPerRo
   check(['new','same'].includes(linkTarget),'Choose a new tab or the same tab.')
   return {title:title.trim(),theme,tilesPerRow,linkTarget}
 }
-async function readJSON(req,limit=500000){
+const importLimit=128*1024*1024
+// A stored image may be up to 500,000 bytes. The JSON body limit leaves
+// room for that image plus the longest name and URL, so any stored image
+// can be sent back unchanged when editing other fields. Images in older
+// backups (under 500,000 bytes) therefore remain editable too.
+const maxImageBytes=500000
+const maxBodyBytes=512*1024
+// Aggregate budget for stored bookmark text and images, enforced on
+// create, edit, bookmark import and restore. The margin below the 128 MiB
+// import cap covers SQLite row headers and page/overflow slack, so an
+// exported backup stays small enough to restore again.
+const maxStoredBytes=96*1024*1024
+async function readJSON(req,limit=maxBodyBytes){
   check(req.headers['content-type']?.split(';')[0]==='application/json','Expected JSON',415)
   // Count bytes, not UTF-16 code units, so multibyte text cannot expand
   // the request well past the documented limit.
@@ -117,12 +129,12 @@ function validateFields({name,url,image,imageSource,backgroundColor},suggestion=
     check(!parsed.username && !parsed.password,'Remove credentials from the website address')
   }
   check(backgroundColor===null || (url && typeof backgroundColor==='string' && /^#[0-9a-f]{6}$/i.test(backgroundColor)),'Invalid link background colour')
+  check(typeof image!=='string' || Buffer.byteLength(image)<=maxImageBytes,'Image too large.')
   const isIcon=!suggestion && typeof image==='string' && image.startsWith('/icons/') && image.endsWith('.svg') && files.has(image.slice(7,-4))
   check(image===null || isIcon || (typeof image==='string' && /^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/]+=*$/.test(image)),'Invalid image')
   check(imageSource===null || (isIcon && imageSource==='library') || (!suggestion && imageSources.includes(imageSource) && image?.startsWith('data:image/webp;base64,')),'Invalid image source')
 }
 
-const importLimit=128*1024*1024
 // The dashboard is unauthenticated, so keep other sites from framing it,
 // embedding its assets or learning its address from outbound links. Inline
 // styles are still needed for the tile layout and artwork positioning.
@@ -143,6 +155,23 @@ const countItems=db.prepare('SELECT count(*) AS count FROM items')
 function checkCapacity(additional){
   check(countItems.get().count+additional<=maxItems,
     'The dashboard can contain at most 100,000 items. Delete something before adding more.')
+}
+const byteLength=value=>value?Buffer.byteLength(value):0
+function storedBytes({name,url,image,imageSource,backgroundColor}){
+  return byteLength(name)+byteLength(url)+byteLength(image)+byteLength(imageSource)+byteLength(backgroundColor)
+}
+// length() counts characters for TEXT, so cast to BLOB for byte counts.
+const totalStoredBytes=db.prepare(`SELECT coalesce(sum(
+  length(cast(name as blob))+coalesce(length(cast(url as blob)),0)+
+  coalesce(length(cast(image as blob)),0)+coalesce(length(cast(imageSource as blob)),0)+
+  coalesce(length(cast(backgroundColor as blob)),0)),0) AS bytes FROM items`)
+function checkStoredBytes(next,current){
+  // A dashboard already over budget (written before this limit existed)
+  // can still be edited, as long as the edit does not grow stored data;
+  // exact unchanged legacy values therefore stay editable and tiles can
+  // be shrunk back under the budget.
+  check(next<=maxStoredBytes || next<=current,
+    'The dashboard can store at most 96 MiB of bookmark text and images. Delete or shrink some tiles before adding more.')
 }
 function folderDepth(id){
   let depth=0
@@ -235,17 +264,20 @@ function inspectBackup(path){
     // are inserted first and unreachable rows (cycles or orphans) fail.
     const children=new Map()
     const savedRows=source.prepare('SELECT * FROM items ORDER BY id').all()
+    let stored=0
     for(const row of savedRows){
       if(items.sql===legacy) row.imageSource=null
       if(items.sql===legacy || items.sql===unordered) row.position=null
       if(items.sql!==schema) row.backgroundColor=null
       check(row.position===null || (Number.isSafeInteger(row.position) && row.position>0),'Invalid tile position.')
       check(Number.isSafeInteger(row.id) && row.id>0 && row.id<Number.MAX_SAFE_INTEGER,'Invalid item ID.')
-      check(row.image===null || row.image.length<500000,'Image too large.')
       validateFields(row,false,true)
+      stored+=storedBytes(row)
       if(!children.has(row.parent)) children.set(row.parent,[])
       children.get(row.parent).push(row)
     }
+    check(stored<=maxStoredBytes,
+      'This backup contains more than 96 MiB of bookmark text and images, so it cannot be restored.')
     const rows=children.get(null) || []
     const depths=new Map(rows.map(row=>[row.id,1]))
     let folders=0
@@ -360,6 +392,18 @@ async function importBookmarks({entries,parent=null,skipDuplicates=true}){
     checkCapacity(plan.counts.links+plan.counts.folders)
     const height=nodes=>Math.max(0,...nodes.map(node=>node.children?1+height(node.children):0))
     checkPlacement(parent,height(plan.entries))
+    let added=0
+    const measure=nodes=>{
+      for(const node of nodes){
+        const icon=node.url && icons.get(node.favicon)
+        added+=storedBytes({name:node.name.trim(),url:node.url??null,image:icon||null,
+          imageSource:icon?'chrome-favicon':null,backgroundColor:null})
+        if(node.children) measure(node.children)
+      }
+    }
+    measure(plan.entries)
+    const current=totalStoredBytes.get().bytes
+    checkStoredBytes(current+added,current)
     save(plan.entries,parent)
   })
   return plan.counts
@@ -493,9 +537,22 @@ export const server = createServer(async (req,res)=>{
       // services. Bound parallel work and paid-quota use.
       check(activeSuggestions<4,'Too many logo lookups are already running. Try again shortly.',429)
       activeSuggestions++
+      // Abort outbound AI and artwork work when the client disconnects,
+      // not only on shutdown. The response 'close' event also fires after
+      // a normal reply, by which time the signal is no longer in use.
+      const client=new AbortController()
+      const disconnect=()=>client.abort()
+      if(res.destroyed) disconnect()
+      else res.once('close',disconnect)
       try{
-        return json(await suggest({name,url,image,kind,online:body.online===true,refresh,searchProvider,searchTerm:searchTerm.trim(),verify},shutdown.signal))
-      }finally{activeSuggestions--}
+        const result=await suggest({name,url,image,kind,online:body.online===true,refresh,searchProvider,searchTerm:searchTerm.trim(),verify},
+          AbortSignal.any([shutdown.signal,client.signal]))
+        if(!res.destroyed && !res.writableEnded) return json(result)
+      }finally{
+        activeSuggestions--
+        res.off('close',disconnect)
+      }
+      return
     }
     check(parent===null || (Number.isSafeInteger(parent) && find.get(parent)?.url===null),'Folder missing')
     if(id){
@@ -509,6 +566,9 @@ export const server = createServer(async (req,res)=>{
         checkPlacement(parent,height,folderDepth(id)+height-1)
       }
       transaction(()=>{
+        const current=totalStoredBytes.get().bytes
+        checkStoredBytes(current-storedBytes(find.get(id))+
+          storedBytes({name:name.trim(),url,image,imageSource,backgroundColor}),current)
         db.prepare('UPDATE items SET name=?,url=?,parent=?,image=?,imageSource=?,backgroundColor=? WHERE id=?').run(name.trim(),url,parent,image,imageSource,backgroundColor,id)
         if(parent!==item.parent || body.position!==undefined) placeItem(id,parent,body.position)
       })
@@ -516,6 +576,8 @@ export const server = createServer(async (req,res)=>{
     }
     checkCapacity(1)
     if(!url) checkPlacement(parent,1)
+    const current=totalStoredBytes.get().bytes
+    checkStoredBytes(current+storedBytes({name:name.trim(),url,image,imageSource,backgroundColor}),current)
     return json(find.get(insert.run(name.trim(),url,parent,image,imageSource,backgroundColor).lastInsertRowid),201)
   }catch(error){
     if(res.headersSent || res.destroyed || (shutdown.signal.aborted && error.code==='ECONNRESET')) return

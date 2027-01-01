@@ -506,3 +506,58 @@ test('live item capacity matches the restore limit',async()=>{
     finally{cleanup.close()}
   }
 })
+
+test('a maximum-size stored image remains editable and larger images are rejected',async()=>{
+  const prefix='data:image/webp;base64,'
+  const image=prefix+'A'.repeat(500000-prefix.length)
+  const item=await add({name:'Large image',url:'https://large.example/',image})
+  assert.equal(item.image.length,500000)
+  const put=(id,body)=>fetch(base+'items/'+id,{method:'PUT',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  const renamed=await put(item.id,{...item,name:'Renamed large image'})
+  assert.equal(renamed.status,200)
+  assert.equal((await renamed.json()).image,image)
+  const post=body=>fetch(base+'items',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  assert.equal((await post({name:'Too large',url:'https://large.example/2',image:image+'A'})).status,400)
+  assert.equal((await post({name:'Padded',pad:'x'.repeat(512*1024)})).status,413)
+  // A near-cap image from an older backup restores and stays editable.
+  const legacyImage=prefix+'B'.repeat(499999-prefix.length)
+  const legacy=changeBackup(await backup(),
+    "UPDATE items SET image='"+legacyImage+"' WHERE id="+item.id)
+  assert.equal((await restore(legacy,(await preview(legacy)).token)).status,200)
+  const saved=(await items()).find(row=>row.id===item.id)
+  assert.equal(saved.image,legacyImage)
+  assert.equal((await put(item.id,{...saved,name:'Legacy renamed'})).status,200)
+  await fetch(base+'items/'+item.id,{method:'DELETE'})
+})
+
+test('aggregate stored-data budget blocks growth but allows non-growing edits',async()=>{
+  const existing=(await items()).find(item=>item.url && !item.image && !item.imageSource)
+  const prefix='data:image/webp;base64,'
+  const image=prefix+'A'.repeat(500000-prefix.length)
+  const db=new DatabaseSync(process.env.DB_FILE)
+  try{
+    const insert=db.prepare("INSERT INTO items(name,url,parent,image) VALUES ('Budget filler',?,NULL,?)")
+    db.exec('BEGIN')
+    for(let i=0;i<202;i++) insert.run('https://budget.example/'+i,image)
+    db.exec('COMMIT')
+  }finally{db.close()}
+  try{
+    const post=(path,body)=>fetch(base+path,{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    assert.equal((await post('items',{name:'One more',url:'https://budget.example/extra'})).status,400)
+    assert.equal((await post('bookmarks/import',
+      {entries:[{name:'Imported',url:'https://budget.example/import'}]})).status,400)
+    const put=changes=>fetch(base+'items/'+existing.id,{method:'PUT',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({...existing,...changes})})
+    assert.equal((await put({name:existing.name})).status,200)
+    assert.equal((await put({name:existing.name+'x'})).status,400)
+    // Export still works, but the over-budget backup cannot be restored.
+    assert.equal((await upload('preview',await backup())).status,400)
+  }finally{
+    const cleanup=new DatabaseSync(process.env.DB_FILE)
+    try{cleanup.exec("DELETE FROM items WHERE name='Budget filler'")}
+    finally{cleanup.close()}
+  }
+})

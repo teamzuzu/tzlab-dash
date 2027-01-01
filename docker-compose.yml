@@ -8,8 +8,11 @@ services:
     security_opt:
       - no-new-privileges:true
     tmpfs:
-      # Backup preview, import and export use temporary files.
-      - /tmp:rw,noexec,nosuid,nodev
+      # Backup preview, import and export use temporary files, one
+      # operation at a time. Cap tmpfs so it cannot consume all RAM:
+      # 384 MiB holds a 128 MiB backup upload plus an export snapshot
+      # with headroom.
+      - /tmp:rw,noexec,nosuid,nodev,size=384m
     ports:
       - "127.0.0.1:${DASH_PORT:-3000}:3000"
     environment:

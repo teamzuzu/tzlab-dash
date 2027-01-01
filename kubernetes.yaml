@@ -89,7 +89,11 @@ spec:
           persistentVolumeClaim:
             claimName: tzlab-dash
         - name: tmp
-          emptyDir: {}
+          emptyDir:
+            # Backup preview, import and export use temporary files, one
+            # operation at a time. 384 MiB holds a 128 MiB backup upload
+            # plus an export snapshot with headroom.
+            sizeLimit: 384Mi
 ---
 apiVersion: v1
 kind: Service

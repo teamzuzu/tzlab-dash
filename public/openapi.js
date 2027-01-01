@@ -40,7 +40,7 @@ function add(tag,method,path,summary,description,result,{requestBody,parameters,
   const responses={[status]:result,default:error}
   for(const code of errors) responses[code]={...error,description:{
     400:'Invalid request or data.',403:'Host or origin rejected.',404:'Item or icon not found.',
-    409:'Dashboard state changed. Refresh or preview again.',413:'Request body too large.',415:'Incorrect Content-Type.',429:'Too many logo lookups are already running.'
+    409:'Dashboard state changed. Refresh or preview again.',413:'Request body too large.',415:'Incorrect Content-Type.',429:'Another expensive operation is already running. Try again shortly.'
   }[code]}
   docs.paths[path]??={}
   docs.paths[path][method]={tags:[tag],summary,description,parameters,requestBody,responses,'x-confirm':confirm}
@@ -53,11 +53,11 @@ docs.components={schemas:{BookmarkEntry:{oneOf:[
   object({name,children:array(bookmarkEntry)})
 ]}}}
 add(bookmarks,'post','/api/bookmarks/import','Import bookmarks',
-  'Append a tree of links and folders atomically. Skip matching URLs across the dashboard and within this batch by default. Omit empty folders. Up to 5,001 entries and 33 folder levels including the optional enclosing folder, within the dashboard limits of 100,000 items and 64 folder levels.',
+  'Append a tree of links and folders atomically. Skip matching URLs across the dashboard and within this batch by default. Omit empty folders. Up to 5,001 entries and 33 folder levels including the optional enclosing folder, within the dashboard limits of 100,000 items and 64 folder levels. Only one bookmark import runs at a time, and a dashboard change while favicons are decoded returns 409 with nothing saved.',
   response('Added links and folders, and skipped URLs.',object({...totals,duplicates:{type:'integer'}}),{links:1,folders:1,duplicates:0}),{
     requestBody:body(object({entries:{...array(bookmarkEntry),description:'Links with name and url, or folders with name and a children array.'},parent,skipDuplicates:{type:'boolean',default:true,description:'Skip repeated URLs, including existing bookmarks.'}},['entries']),
       {entries:[{name:'Reading',children:[{name:'Example',url:'https://example.org'}]}],parent:null,skipDuplicates:true}),
-    errors:writeErrors,confirm:'Add these bookmarks to the shared dashboard?'})
+    errors:[...writeErrors,409,429],confirm:'Add these bookmarks to the shared dashboard?'})
 add(bookmarks,'get','/api/items','List bookmarks and folders',
   'Returns all items. Filter the result by parent to see a page in its saved order. A matchedImage is a suggested display override, separate from the stored image.',
   response('Items in display order.',array(object({id,...fields,matchedImage:string},Object.keys(item.properties))),[saved]))
@@ -125,15 +125,15 @@ add('Settings','put','/api/settings','Update appearance settings','Title and the
     confirm:'Change appearance settings for everyone using this dashboard?'})
 
 add('Database','get','/api/database/export','Download a backup',
-  'Downloads a SQLite snapshot containing all links, folders, images and appearance settings. Keep the file private.',
-  response('SQLite file.',binary,undefined,'application/vnd.sqlite3'))
+  'Downloads a SQLite snapshot containing all links, folders, images and appearance settings. Keep the file private. Only one database export, preview or restore runs at a time; concurrent requests return 429.',
+  response('SQLite file.',binary,undefined,'application/vnd.sqlite3'),{errors:[429]})
 add('Database','post','/api/database/preview','Review a backup',
-  'Upload a TZLab Dash SQLite file up to 128 MiB. Review the counts and copy the token for import. Older backups may have null appearance settings. No data is changed.',
+  'Upload a TZLab Dash SQLite file up to 128 MiB. Review the counts and copy the token for import. Older backups may have null appearance settings. No data is changed. Returns 429 while another database operation is running.',
   response('Backup details and confirmation token.',object({...totals,appearance:{...appearance,nullable:true},current:object(totals),token:string}),
-    {...counts,appearance:settings,current:counts,token:'<confirmation token>'}),{requestBody:backup,errors:writeErrors})
+    {...counts,appearance:settings,current:counts,token:'<confirmation token>'}),{requestBody:backup,errors:[...writeErrors,429]})
 add('Database','post','/api/database/import','Restore a backup',
-  'Use the same file and token as the preview. A change to the file or dashboard, or a server restart, requires a fresh preview. Download a backup first to keep your current data.',
+  'Use the same file and token as the preview. A change to the file or dashboard, or a server restart, requires a fresh preview. Download a backup first to keep your current data. Returns 429 while another database operation is running.',
   response('Restored counts and settings.',object({...totals,appearance}),{...counts,appearance:settings}),{
     requestBody:backup,parameters:[{name:'X-Backup-Token',in:'header',required:true,schema:string,description:'Token from POST /api/database/preview.'}],
-    errors:[...writeErrors,409],confirm:'Replace the entire shared dashboard with this backup? This cannot be undone.'})
+    errors:[...writeErrors,409,429],confirm:'Replace the entire shared dashboard with this backup? This cannot be undone.'})
 export default docs

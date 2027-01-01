@@ -35,7 +35,7 @@ export function parseBookmarks(html){
   const entries=[]
   const lists=new Map([[root,{entries,depth:0}]])
   let ignored=0,total=0
-  const title=(node,fallback)=>(node.textContent.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,' ').trim() || fallback).slice(0,100).trim()
+  const title=(node,fallback)=>(node.textContent.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,' ').trim() || fallback).slice(0,100).replace(/[\uD800-\uDBFF]$/,'').trim()
   // Chrome leaves DT and P tags open. Associate headings and nested lists
   // by their enclosing DL regardless of how the HTML parser closes those tags.
   for(const node of root.querySelectorAll('h3,dl,a')){

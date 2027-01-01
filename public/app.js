@@ -14,9 +14,16 @@ const byId=id=>items.find(i=>i.id===id)
 const children=id=>items.filter(i=>i.parent===id)
 const current=()=>byId(Number(location.hash.slice(1)))?.id??null
 async function api(path,method='GET',body){
-  const res=await fetch('/api/'+path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
-  const data=await res.json()
-  if(!res.ok) throw Error(data.error)
+  const options={method}
+  if(body!==undefined){
+    options.headers={'Content-Type':'application/json'}
+    options.body=JSON.stringify(body)
+  }
+  const res=await fetch('/api/'+path,options)
+  let data=null
+  try{data=await res.json()}catch{}
+  if(!res.ok) throw Error(data?.error || 'Request failed (HTTP '+res.status+').')
+  if(data===null) throw Error('Unexpected server response.')
   return data
 }
 async function refresh(){
@@ -886,7 +893,7 @@ $('#export-backup').onclick=async()=>{
     if(!response.ok) throw Error('Could not export the database. Try again.')
     const link=el('a')
     link.href=URL.createObjectURL(await response.blob())
-    link.download=response.headers.get('Content-Disposition').match(/filename="([^"]+)"/)[1]
+    link.download=response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || 'dashboard.sqlite'
     link.click()
     setTimeout(()=>URL.revokeObjectURL(link.href),60000)
     backupStatus('Backup download started.')

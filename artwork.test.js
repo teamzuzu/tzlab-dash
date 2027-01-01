@@ -59,12 +59,22 @@ test('WebP, simple SVG and PNG or bitmap ICO entries become WebP, unsafe vectors
   bmp[8]=96
   bmp[14]=32
   bmp.fill(200,40)
+  const truncatedZeroAlphaBmp=Buffer.alloc(40+48*48*4)
+  truncatedZeroAlphaBmp[0]=40
+  truncatedZeroAlphaBmp[4]=48
+  truncatedZeroAlphaBmp[8]=96
+  truncatedZeroAlphaBmp[14]=32
   let response
   t.mock.method(globalThis,'fetch',async()=>response)
   for(const [type,data,valid] of [['image/webp',webp,true],['image/x-icon',ico(png),true],
     ['image/vnd.microsoft.icon',ico(bmp),true],['image/svg+xml',svg,true],
     ['image/svg+xml','<svg><image href="file:///example"/></svg>',false],
-    ['image/svg+xml','<!DOCTYPE svg><svg/>',false],['image/x-icon',ico(Buffer.alloc(0)),false],
+    ['image/svg+xml','<!DOCTYPE svg><svg/>',false],
+    ['image/svg+xml','<svg viewBox="0 0 48 48"></svg><svg viewBox="0 0 48 48"></svg>',false],
+    ['image/x-icon',ico(Buffer.alloc(0)),false],
+    ['image/x-icon',Buffer.alloc(2),false],
+    ['image/x-icon',Buffer.from([0,0,1,0]),false],
+    ['image/vnd.microsoft.icon',ico(truncatedZeroAlphaBmp),false],
     ['image/png',Buffer.alloc(1024*1024+1),false]]){
     response=new Response(data,{headers:{'content-type':type}})
     const results=await findArtwork({domain:'example.org'},()=>{})

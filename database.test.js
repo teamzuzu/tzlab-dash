@@ -265,16 +265,17 @@ test('position changes stay within one page and survive backups, edits and delet
   assert.deepEqual(await order(parent),[c.id,child.id,a.id,d.id])
 })
 
-test('link backgrounds persist through edits and backups and can be reset to automatic',async()=>{
+test('tile backgrounds persist through edits and backups and can be reset to automatic',async()=>{
   const link=await add({name:'Music',url:'https://music.example/',image:'/icons/topic-music.svg',imageSource:'library',backgroundColor:'#143c51'})
   assert.equal(link.backgroundColor,'#143c51')
-  const folder=await add({name:'Audio'})
+  const folder=await add({name:'Audio',backgroundColor:'#7554c7'})
+  assert.equal(folder.backgroundColor,'#7554c7')
   const save=(item,backgroundColor)=>fetch(base+'items/'+item.id,{
     method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...item,backgroundColor})
   })
-  assert.equal((await save(folder,'#143c51')).status,400)
   for(const invalid of ['red','#fff','#ffffff00','url(https://example.org)',123]){
     assert.equal((await save(link,invalid)).status,400)
+    assert.equal((await save(folder,invalid)).status,400)
   }
   const moved=await (await save({...link,parent:folder.id})).json()
   assert.equal(moved.backgroundColor,link.backgroundColor)
@@ -284,9 +285,12 @@ test('link backgrounds persist through edits and backups and can be reset to aut
   const legacy=changeBackup(data,'ALTER TABLE items DROP COLUMN backgroundColor')
   assert.equal((await restore(legacy,(await preview(legacy)).token)).status,200)
   assert.equal((await items()).find(i=>i.id===link.id).backgroundColor,null)
+  assert.equal((await items()).find(i=>i.id===folder.id).backgroundColor,null)
   assert.equal((await restore(data,(await preview(data)).token)).status,200)
   assert.deepEqual((await items()).find(i=>i.id===link.id),moved)
+  assert.equal((await items()).find(i=>i.id===folder.id).backgroundColor,'#7554c7')
   assert.equal((await (await save(moved,null)).json()).backgroundColor,null)
+  assert.equal((await (await save(folder,null)).json()).backgroundColor,null)
 })
 
 test('bookmark import preserves paths, skips duplicates and rejects invalid batches atomically',async()=>{

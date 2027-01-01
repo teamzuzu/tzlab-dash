@@ -9,7 +9,7 @@ const url={...string,nullable:true,maxLength:4096,description:'HTTP or HTTPS URL
 const image={...string,nullable:true,maxLength:500000,description:'Built-in /icons/{slug}.svg path or PNG, JPEG or WebP data URL of at most 500,000 bytes.'}
 const imageSource={...string,nullable:true,enum:['library','dashboard-icons','google-favicon','chrome-favicon','duckduckgo','website','website-preview','brave','serpapi',null],
   description:'Use library for a manual SVG, chrome-favicon for an imported icon, an online source for a matched WebP or null for an upload.'}
-const backgroundColor={...string,nullable:true,pattern:'^#[0-9a-fA-F]{6}$',description:'Link tile colour in #RRGGBB format. Use null for automatic colour.'}
+const backgroundColor={...string,nullable:true,pattern:'^#[0-9a-fA-F]{6}$',description:'Tile colour in #RRGGBB format. Use null for automatic colour.'}
 const fields={name,url,parent,image,imageSource,backgroundColor}
 const object=(properties,required=Object.keys(properties))=>({type:'object',properties,required})
 const array=items=>({type:'array',items})

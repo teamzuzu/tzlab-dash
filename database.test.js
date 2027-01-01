@@ -1,7 +1,7 @@
 import {test,before,after} from 'node:test'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
-import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
+import {mkdtempSync,readdirSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
@@ -505,4 +505,84 @@ test('live item capacity matches the restore limit',async()=>{
     try{cleanup.exec("PRAGMA foreign_keys=OFF; DELETE FROM items WHERE name IN ('Capacity filler','Last item')")}
     finally{cleanup.close()}
   }
+})
+
+test('restore rejects near-maximum IDs and oversized positions but accepts the boundary',async()=>{
+  const original=await items()
+  const data=await backup()
+  const crafted=(id,position)=>changeBackup(data,
+    `DELETE FROM items; INSERT INTO items(id,name,url,parent,position) VALUES (${id},'Crafted',NULL,NULL,${position})`)
+  for(const invalid of [
+    crafted(Number.MAX_SAFE_INTEGER-1,1),
+    crafted(Number.MAX_SAFE_INTEGER-99999,1),
+    crafted(1,100001),
+    crafted(1,Number.MAX_SAFE_INTEGER)
+  ]) assert.equal((await upload('preview',invalid)).status,400)
+  assert.deepEqual(await items(),original)
+  // The largest accepted ID still leaves room for a full dashboard of
+  // inserts, and the largest accepted position restores as-is.
+  const boundary=crafted(Number.MAX_SAFE_INTEGER-100000,100000)
+  assert.equal((await restore(boundary,(await preview(boundary)).token)).status,200)
+  const next=await add({name:'After boundary'})
+  assert.equal(next.id,Number.MAX_SAFE_INTEGER-99999)
+  assert.equal((await restore(data,(await preview(data)).token)).status,200)
+  assert.deepEqual(await items(),original)
+})
+
+test('restore resets the ID sequence, recovering a poisoned dashboard via an empty backup',async()=>{
+  const original=await items()
+  const data=await backup()
+  const maxId=Math.max(...original.map(item=>item.id))
+  // Simulate a dashboard poisoned by an earlier near-maximum restore.
+  const poison=new DatabaseSync(process.env.DB_FILE)
+  try{
+    poison.exec("DELETE FROM sqlite_sequence WHERE name='items'")
+    poison.prepare("INSERT INTO sqlite_sequence(name,seq) VALUES ('items',?)").run(Number.MAX_SAFE_INTEGER-1)
+  }finally{poison.close()}
+  const empty=changeBackup(data,'DELETE FROM items')
+  assert.equal((await restore(empty,(await preview(empty)).token)).status,200)
+  assert.deepEqual(await items(),[])
+  const first=await add({name:'Recovered'})
+  assert.equal(first.id,1)
+  await fetch(base+'items/'+first.id,{method:'DELETE'})
+  assert.equal((await restore(data,(await preview(data)).token)).status,200)
+  assert.deepEqual(await items(),original)
+  const next=await add({name:'After restore'})
+  assert.equal(next.id,maxId+1)
+  await fetch(base+'items/'+next.id,{method:'DELETE'})
+  // Export/restore round-trip leaves items and the sequence unchanged.
+  const roundTrip=await backup()
+  assert.equal((await restore(roundTrip,(await preview(roundTrip)).token)).status,200)
+  assert.deepEqual(await items(),original)
+})
+
+test('restore keeps the three newest pre-restore snapshots beside the database',async()=>{
+  const snapshots=()=>readdirSync(dir).filter(file=>/^live\.pre-restore-\d{4}-.*\.sqlite$/.test(file)).sort()
+  for(const stamp of ['2020-01-01T00-00-00.000Z-aaaaaaaa','2020-01-02T00-00-00.000Z-bbbbbbbb',
+    '2020-01-03T00-00-00.000Z-cccccccc','2020-01-04T00-00-00.000Z-dddddddd']){
+    writeFileSync(join(dir,'live.pre-restore-'+stamp+'.sqlite'),'old snapshot')
+  }
+  writeFileSync(join(dir,'live.pre-restore-notes.txt'),'not a snapshot')
+  writeFileSync(join(dir,'other.pre-restore-2020-01-01T00-00-00.000Z-aaaaaaaa.sqlite'),'other database')
+  const data=await backup()
+  const before=snapshots()
+  await preview(data)
+  assert.deepEqual(snapshots(),before)
+  const marker=await add({name:'Before restore'})
+  const reviewed=await preview(data)
+  assert.equal((await restore(data,reviewed.token)).status,200)
+  assert.ok(!(await items()).some(item=>item.id===marker.id))
+  const kept=snapshots()
+  assert.equal(kept.length,3)
+  assert.ok(kept.every(file=>!file.includes('2020-')))
+  assert.ok(readdirSync(dir).includes('live.pre-restore-notes.txt'))
+  assert.ok(readdirSync(dir).includes('other.pre-restore-2020-01-01T00-00-00.000Z-aaaaaaaa.sqlite'))
+  // The new snapshot holds the dashboard as it was before the restore.
+  const [created]=kept.filter(file=>!before.includes(file))
+  const newest=join(dir,created)
+  assert.equal(statSync(newest).mode&0o777,0o600)
+  const snapshot=new DatabaseSync(newest,{readOnly:true})
+  try{
+    assert.equal(snapshot.prepare('SELECT name FROM items WHERE id=?').get(marker.id).name,'Before restore')
+  }finally{snapshot.close()}
 })

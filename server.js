@@ -171,7 +171,15 @@ function checkPlacement(parent,height,currentMaxDepth=0){
   check(resulting<=Math.max(maxFolderDepth,currentMaxDepth),
     'Folders can be nested at most 64 levels deep.')
 }
+// Expensive unauthenticated work is bounded in parallel as well as in size:
+// logo lookups fan out to providers, database operations stream up to
+// 128 MiB through /tmp and block on SQLite, and a bookmark import buffers
+// 32 MiB and decodes favicons. Excess requests fail fast with 429 rather
+// than queueing behind work the caller cannot see.
 let activeSuggestions=0
+let activeDatabaseOperations=0
+let databaseCleanup=Promise.resolve()
+let activeBookmarkImports=0
 const instance=randomUUID()
 const dashboardRevision=db.prepare('SELECT total_changes() AS changes, data_version FROM pragma_data_version')
 const descendantCounts=db.prepare(`
@@ -281,9 +289,30 @@ function restoreDatabase(rows,appearance){
 async function databaseRequest(action,req,res,json){
   const exporting=action==='export'
   check(req.method===(exporting?'GET':'POST'),'Method not allowed',405)
-  const dir=await mkdtemp(join(tmpdir(),'tzlab-dash-'))
-  const path=join(dir,'backup.sqlite')
+  // One export, preview or restore at a time, acquired before streaming
+  // the upload so parallel requests cannot fill /tmp or queue on SQLite.
+  check(!activeDatabaseOperations,'A database operation is already running. Try again shortly.',429)
+  activeDatabaseOperations++
+  let dir,released=false
+  function release(){
+    if(released) return
+    released=true
+    activeDatabaseOperations--
+    if(dir) databaseCleanup=rm(dir,{recursive:true,force:true}).catch(()=>{})
+  }
+  // Release when the response is flushed, not when stream teardown
+  // finishes: a sequential client can otherwise receive an export and
+  // start its next operation before the slot frees. The finally below
+  // covers errors and disconnected clients, which may never finish.
+  res.once('finish',release)
   try{
+    // The previous operation released the slot when its response was
+    // sent, before deleting its temporary copy, so a sequential client
+    // is not rejected for housekeeping. Wait for that deletion here so
+    // temporary copies still never overlap in /tmp.
+    await databaseCleanup
+    dir=await mkdtemp(join(tmpdir(),'tzlab-dash-'))
+    const path=join(dir,'backup.sqlite')
     if(exporting){
       db.prepare('VACUUM INTO ?').run(path)
       const stamp=new Date().toISOString().slice(0,19).replaceAll(':','-')
@@ -323,13 +352,12 @@ async function databaseRequest(action,req,res,json){
     }
     restoreDatabase(rows,appearance)
     return json({...counts,appearance:readSettings.get()})
-  }finally{await rm(dir,{recursive:true,force:true})}
+  }finally{release()}
 }
 
 async function importBookmarks({entries,parent=null,skipDuplicates=true}){
   check(parent===null || (Number.isSafeInteger(parent) && find.get(parent)?.url===null),'Folder missing')
   check(typeof skipDuplicates==='boolean','Invalid duplicate option')
-  const icons=new Map()
   let total=0
   function validate(nodes,depth){
     check(Array.isArray(nodes) && nodes.length && depth<=33,'Invalid bookmark tree')
@@ -339,11 +367,33 @@ async function importBookmarks({entries,parent=null,skipDuplicates=true}){
       check(folder ? node.url===undefined : node.children===undefined && typeof node.url==='string','Invalid bookmark entry')
       validateFields({name:node.name,url:folder?null:node.url,image:null,imageSource:null,backgroundColor:null})
       if(folder) validate(node.children,depth+1)
-      else if(typeof node.favicon==='string') icons.set(node.favicon,null)
     }
   }
   validate(entries,0)
-  // Decode each distinct icon once, outside the SQLite transaction.
+  // Plan against the current dashboard before decoding any favicon, so
+  // duplicates, folders emptied by deduplication and imports that exceed
+  // the capacity or depth limits cost no image work.
+  function prepare(){
+    check(parent===null || find.get(parent)?.url===null,'Folder missing')
+    const existing=db.prepare('SELECT url FROM items WHERE url IS NOT NULL').all()
+    const plan=planImport(entries,existing,skipDuplicates)
+    checkCapacity(plan.counts.links+plan.counts.folders)
+    const height=nodes=>Math.max(0,...nodes.map(node=>node.children?1+height(node.children):0))
+    checkPlacement(parent,height(plan.entries))
+    return plan
+  }
+  const planned=prepare()
+  const revision=JSON.stringify(dashboardRevision.get())
+  // Decode each distinct icon that will be saved once, outside the
+  // SQLite transaction.
+  const icons=new Map()
+  function collect(nodes){
+    for(const node of nodes){
+      if(node.children) collect(node.children)
+      else if(typeof node.favicon==='string') icons.set(node.favicon,null)
+    }
+  }
+  collect(planned.entries)
   for(const value of icons.keys()) icons.set(value,await chromeFavicon(value))
   function save(nodes,destination){
     for(const node of nodes){
@@ -354,12 +404,14 @@ async function importBookmarks({entries,parent=null,skipDuplicates=true}){
   }
   let plan
   transaction(()=>{
-    const existing=db.prepare('SELECT url FROM items WHERE url IS NOT NULL').all()
-    check(parent===null || find.get(parent)?.url===null,'Folder missing')
-    plan=planImport(entries,existing,skipDuplicates)
-    checkCapacity(plan.counts.links+plan.counts.folders)
-    const height=nodes=>Math.max(0,...nodes.map(node=>node.children?1+height(node.children):0))
-    checkPlacement(parent,height(plan.entries))
+    // Decoding yielded the event loop: the destination folder may have
+    // been deleted, moved or replaced by a restore, and duplicates,
+    // capacity and depth may have changed. Reject rather than save a
+    // plan made against a dashboard that no longer exists. The repeated
+    // checks below stay authoritative if the revision somehow matches.
+    check(JSON.stringify(dashboardRevision.get())===revision,
+      'The dashboard changed while importing. Try the import again.',409)
+    plan=prepare()
     save(plan.entries,parent)
   })
   return plan.counts
@@ -388,7 +440,12 @@ export const server = createServer(async (req,res)=>{
     if(path==='/openapi.json' && req.method==='GET') return json(openapi)
     if(path==='/api/bookmarks/import'){
       check(req.method==='POST','Method not allowed',405)
-      return json(await importBookmarks(await readJSON(req,32*1024*1024)))
+      // Bound before buffering the 32 MiB body, not after parsing it.
+      check(!activeBookmarkImports,'A bookmark import is already running. Try again shortly.',429)
+      activeBookmarkImports++
+      try{
+        return json(await importBookmarks(await readJSON(req,32*1024*1024)))
+      }finally{activeBookmarkImports--}
     }
     if(path==='/api/settings'){
       if(req.method==='GET') return json(readSettings.get())

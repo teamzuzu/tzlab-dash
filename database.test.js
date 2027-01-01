@@ -506,3 +506,102 @@ test('live item capacity matches the restore limit',async()=>{
     finally{cleanup.close()}
   }
 })
+
+test('database operations run one at a time and reject concurrent work with 429',async()=>{
+  const data=await backup()
+  let controller
+  const body=new ReadableStream({start(c){controller=c}})
+  const previewing=fetch(base+'database/preview',
+    {method:'POST',headers:{'Content-Type':'application/octet-stream'},body,duplex:'half'})
+  controller.enqueue(data.subarray(0,1024))
+  try{
+    // Poll until the server is holding the preview upload open; exports
+    // before that point may legitimately run first.
+    let busy
+    for(let attempt=0;attempt<100 && busy?.status!==429;attempt++){
+      busy=await fetch(base+'database/export')
+      if(busy.status!==429) await busy.arrayBuffer()
+    }
+    assert.equal(busy.status,429)
+    assert.match((await busy.json()).error,/already running/)
+    const rejected=await upload('preview',data)
+    assert.equal(rejected.status,429)
+    await rejected.text()
+  }finally{
+    controller.enqueue(data.subarray(1024))
+    controller.close()
+  }
+  const previewed=await previewing
+  assert.equal(previewed.status,200)
+  await previewed.json()
+  // The slot is released afterwards.
+  await backup()
+})
+
+test('bookmark imports run one at a time and reject concurrent work with 429',async()=>{
+  const payload=JSON.stringify({entries:[{name:'Held import',url:'https://held-import.example/'}]})
+  let controller
+  const body=new ReadableStream({start(c){controller=c}})
+  const importing=fetch(base+'bookmarks/import',
+    {method:'POST',headers:{'Content-Type':'application/json'},body,duplex:'half'})
+  controller.enqueue(new TextEncoder().encode(payload.slice(0,10)))
+  try{
+    // An invalid import is rejected without side effects if it happens
+    // to run before the held import reaches the server.
+    let busy
+    for(let attempt=0;attempt<100 && busy?.status!==429;attempt++){
+      busy=await fetch(base+'bookmarks/import',{method:'POST',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({entries:[]})})
+      if(busy.status!==429) await busy.text()
+    }
+    assert.equal(busy.status,429)
+    assert.match((await busy.json()).error,/already running/)
+  }finally{
+    controller.enqueue(new TextEncoder().encode(payload.slice(10)))
+    controller.close()
+  }
+  const imported=await importing
+  assert.equal(imported.status,200)
+  assert.deepEqual(await imported.json(),{links:1,folders:0,duplicates:0})
+})
+
+test('bookmark import plans duplicates and empty folders before decoding favicons',async()=>{
+  const {default:sharp}=await import('sharp')
+  const existing=await add({name:'Already here',url:'https://planned-duplicate.example/'})
+  const png=await sharp({create:{width:256,height:256,channels:4,background:'red'}}).png().toBuffer()
+  // Distinct favicon strings, so decoding every one would take over a
+  // second; planning first means none of them is decoded at all.
+  const entries=[{name:'Duplicates',children:Array.from({length:300},(_,i)=>({
+    name:'Duplicate '+i,url:existing.url,
+    favicon:'data:image/png;base64,'+Buffer.concat([png,Buffer.from('variant-'+i)]).toString('base64')
+  }))}]
+  const start=performance.now()
+  const result=await fetch(base+'bookmarks/import',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({entries})})
+  assert.equal(result.status,200)
+  assert.deepEqual(await result.json(),{links:0,folders:0,duplicates:300})
+  assert.ok(performance.now()-start<1000,'duplicate favicons were decoded before planning')
+})
+
+test('a dashboard change during favicon decoding rejects the import with 409',async()=>{
+  const {default:sharp}=await import('sharp')
+  const png=await sharp({create:{width:256,height:256,channels:4,background:'green'}}).png().toBuffer()
+  const entries=Array.from({length:150},(_,i)=>({
+    name:'Concurrent '+i,url:'https://concurrent-import.example/'+i,
+    favicon:'data:image/png;base64,'+Buffer.concat([png,Buffer.from('variant-'+i)]).toString('base64')
+  }))
+  const importing=fetch(base+'bookmarks/import',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({entries})})
+  let settled=false
+  importing.then(()=>{settled=true},()=>{settled=true})
+  // Keep changing the dashboard until the import finishes, so at least
+  // one change lands while favicons are being decoded.
+  for(let i=0;!settled && i<100;i++){
+    await add({name:'Concurrent edit '+i})
+    await new Promise(resolve=>setTimeout(resolve,10))
+  }
+  const result=await importing
+  assert.equal(result.status,409)
+  assert.match((await result.json()).error,/changed while importing/)
+  assert.ok(!(await items()).some(item=>item.url?.startsWith('https://concurrent-import.example/')))
+})

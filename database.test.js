@@ -1,7 +1,7 @@
 import {test,before,after} from 'node:test'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
-import {ReadStream,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
+import {ReadStream,mkdtempSync,readdirSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
@@ -618,4 +618,141 @@ test('a dashboard change during favicon decoding rejects the import with 409',as
   assert.equal(result.status,409)
   assert.match((await result.json()).error,/changed while importing/)
   assert.ok(!(await items()).some(item=>item.url?.startsWith('https://concurrent-import.example/')))
+})
+
+test('restore rejects near-maximum IDs and oversized positions but remaps the boundary',async()=>{
+  const original=await items()
+  const data=await backup()
+  const crafted=(id,position)=>changeBackup(data,
+    `DELETE FROM items; INSERT INTO items(id,name,url,parent,position) VALUES (${id},'Crafted',NULL,NULL,${position})`)
+  for(const invalid of [
+    crafted(Number.MAX_SAFE_INTEGER-1,1),
+    crafted(Number.MAX_SAFE_INTEGER-99999,1),
+    crafted(1,100001),
+    crafted(1,Number.MAX_SAFE_INTEGER)
+  ]) assert.equal((await upload('preview',invalid)).status,400)
+  assert.deepEqual(await items(),original)
+  // The largest accepted ID (and position) restores, but near-limit IDs
+  // are remapped to small sequential ones. Keeping them would let the
+  // next insert generate an ID above the restore limit, so a fresh
+  // export would fail its own preview.
+  const boundaryId=Number.MAX_SAFE_INTEGER-100000
+  const boundary=changeBackup(data,`DELETE FROM items;
+    INSERT INTO items(id,name,url,parent,position) VALUES (${boundaryId},'Boundary folder',NULL,NULL,100000);
+    INSERT INTO items(id,name,url,parent,position) VALUES (${boundaryId-1},'Boundary child','https://boundary.example/',${boundaryId},1)`)
+  assert.equal((await restore(boundary,(await preview(boundary)).token)).status,200)
+  const restored=await items()
+  const folder=restored.find(item=>item.name==='Boundary folder')
+  const child=restored.find(item=>item.name==='Boundary child')
+  assert.deepEqual(restored.map(item=>item.id).sort((a,b)=>a-b),[1,2])
+  assert.equal(child.parent,folder.id)
+  const next=await add({name:'After boundary',url:'https://after-boundary.example/'})
+  assert.equal(next.id,3)
+  // The new export previews and restores cleanly, relationships intact.
+  const exported=await backup()
+  assert.equal((await restore(exported,(await preview(exported)).token)).status,200)
+  const roundTripped=await items()
+  assert.deepEqual(roundTripped.map(item=>item.name).sort(),
+    ['After boundary','Boundary child','Boundary folder'])
+  assert.equal(roundTripped.find(item=>item.name==='Boundary child').parent,
+    roundTripped.find(item=>item.name==='Boundary folder').id)
+  assert.equal((await restore(data,(await preview(data)).token)).status,200)
+  assert.deepEqual(await items(),original)
+})
+
+test('remapping near-limit IDs preserves sibling order with mixed NULL and explicit positions',async()=>{
+  const original=await items()
+  const data=await backup()
+  const boundaryId=Number.MAX_SAFE_INTEGER-100000
+  // Display order is coalesce(position,id),id, so Third's NULL position
+  // sorts by its near-limit ID, after First and Second. Remapping Third
+  // to a small ID must not move it ahead of their explicit positions.
+  const crafted=changeBackup(data,`DELETE FROM items;
+    INSERT INTO items(id,name,url,parent,position) VALUES (41,'First','https://first.example/',NULL,3);
+    INSERT INTO items(id,name,url,parent,position) VALUES (42,'Second','https://second.example/',NULL,4);
+    INSERT INTO items(id,name,url,parent,position) VALUES (${boundaryId},'Third','https://third.example/',NULL,NULL)`)
+  assert.equal((await restore(crafted,(await preview(crafted)).token)).status,200)
+  const home=async()=>(await items()).filter(item=>item.parent===null).map(item=>item.name)
+  assert.deepEqual(await home(),['First','Second','Third'])
+  assert.deepEqual((await items()).map(item=>item.id).sort((a,b)=>a-b),[1,2,3])
+  // The preserved order is stored, not just displayed: a second
+  // export/restore (now with small IDs, so no remapping) keeps it.
+  const exported=await backup()
+  assert.equal((await restore(exported,(await preview(exported)).token)).status,200)
+  assert.deepEqual(await home(),['First','Second','Third'])
+  // Each sibling group is ordered separately, including folder children.
+  const nested=changeBackup(data,`DELETE FROM items;
+    INSERT INTO items(id,name,url,parent,position) VALUES (41,'Folder',NULL,NULL,1);
+    INSERT INTO items(id,name,url,parent,position) VALUES (42,'Nested first','https://nested-first.example/',41,10);
+    INSERT INTO items(id,name,url,parent,position) VALUES (43,'Nested second','https://nested-second.example/',41,11);
+    INSERT INTO items(id,name,url,parent,position) VALUES (${boundaryId},'Nested third','https://nested-third.example/',41,NULL)`)
+  assert.equal((await restore(nested,(await preview(nested)).token)).status,200)
+  const folder=(await items()).find(item=>item.name==='Folder')
+  assert.deepEqual((await items()).filter(item=>item.parent===folder.id).map(item=>item.name),
+    ['Nested first','Nested second','Nested third'])
+  const nestedExport=await backup()
+  assert.equal((await restore(nestedExport,(await preview(nestedExport)).token)).status,200)
+  const restoredFolder=(await items()).find(item=>item.name==='Folder')
+  assert.deepEqual((await items()).filter(item=>item.parent===restoredFolder.id).map(item=>item.name),
+    ['Nested first','Nested second','Nested third'])
+  assert.equal((await restore(data,(await preview(data)).token)).status,200)
+  assert.deepEqual(await items(),original)
+})
+
+test('restore resets the ID sequence, recovering a poisoned dashboard via an empty backup',async()=>{
+  const original=await items()
+  const data=await backup()
+  const maxId=Math.max(...original.map(item=>item.id))
+  // Simulate a dashboard poisoned by an earlier near-maximum restore.
+  const poison=new DatabaseSync(process.env.DB_FILE)
+  try{
+    poison.exec("DELETE FROM sqlite_sequence WHERE name='items'")
+    poison.prepare("INSERT INTO sqlite_sequence(name,seq) VALUES ('items',?)").run(Number.MAX_SAFE_INTEGER-1)
+  }finally{poison.close()}
+  const empty=changeBackup(data,'DELETE FROM items')
+  assert.equal((await restore(empty,(await preview(empty)).token)).status,200)
+  assert.deepEqual(await items(),[])
+  const first=await add({name:'Recovered'})
+  assert.equal(first.id,1)
+  await fetch(base+'items/'+first.id,{method:'DELETE'})
+  assert.equal((await restore(data,(await preview(data)).token)).status,200)
+  assert.deepEqual(await items(),original)
+  const next=await add({name:'After restore'})
+  assert.equal(next.id,maxId+1)
+  await fetch(base+'items/'+next.id,{method:'DELETE'})
+  // Export/restore round-trip leaves items and the sequence unchanged.
+  const roundTrip=await backup()
+  assert.equal((await restore(roundTrip,(await preview(roundTrip)).token)).status,200)
+  assert.deepEqual(await items(),original)
+})
+
+test('restore keeps the three newest pre-restore snapshots beside the database',async()=>{
+  const snapshots=()=>readdirSync(dir).filter(file=>/^live\.pre-restore-\d{4}-.*\.sqlite$/.test(file)).sort()
+  for(const stamp of ['2020-01-01T00-00-00.000Z-aaaaaaaa','2020-01-02T00-00-00.000Z-bbbbbbbb',
+    '2020-01-03T00-00-00.000Z-cccccccc','2020-01-04T00-00-00.000Z-dddddddd']){
+    writeFileSync(join(dir,'live.pre-restore-'+stamp+'.sqlite'),'old snapshot')
+  }
+  writeFileSync(join(dir,'live.pre-restore-notes.txt'),'not a snapshot')
+  writeFileSync(join(dir,'other.pre-restore-2020-01-01T00-00-00.000Z-aaaaaaaa.sqlite'),'other database')
+  const data=await backup()
+  const before=snapshots()
+  await preview(data)
+  assert.deepEqual(snapshots(),before)
+  const marker=await add({name:'Before restore'})
+  const reviewed=await preview(data)
+  assert.equal((await restore(data,reviewed.token)).status,200)
+  assert.ok(!(await items()).some(item=>item.id===marker.id))
+  const kept=snapshots()
+  assert.equal(kept.length,3)
+  assert.ok(kept.every(file=>!file.includes('2020-')))
+  assert.ok(readdirSync(dir).includes('live.pre-restore-notes.txt'))
+  assert.ok(readdirSync(dir).includes('other.pre-restore-2020-01-01T00-00-00.000Z-aaaaaaaa.sqlite'))
+  // The new snapshot holds the dashboard as it was before the restore.
+  const [created]=kept.filter(file=>!before.includes(file))
+  const newest=join(dir,created)
+  assert.equal(statSync(newest).mode&0o777,0o600)
+  const snapshot=new DatabaseSync(newest,{readOnly:true})
+  try{
+    assert.equal(snapshot.prepare('SELECT name FROM items WHERE id=?').get(marker.id).name,'Before restore')
+  }finally{snapshot.close()}
 })

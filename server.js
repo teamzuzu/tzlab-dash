@@ -1,10 +1,10 @@
 import {planImport} from './public/bookmarks.js'
 import {imageSources,chromeFavicon,searchProviders} from './artwork.js'
 import {files,iconCatalog,suggest,matchingProvider,directLookupEnabled,matchedImage,logMatchingConfig,logMatching} from './icons.js'
-import {existsSync,createReadStream} from 'node:fs'
+import {chmodSync,existsSync,createReadStream,readdirSync,unlinkSync} from 'node:fs'
 import {createHash,randomUUID} from 'node:crypto'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {join,parse} from 'node:path'
 import {pipeline} from 'node:stream/promises'
 import {fileURLToPath} from 'node:url'
 if(existsSync('.env')) process.loadEnvFile()
@@ -16,7 +16,8 @@ import openapi from './public/openapi.js'
 
 const shutdown = new AbortController()
 const dashboardOrigin = process.env.DASH_ORIGIN ? new URL(process.env.DASH_ORIGIN) : null
-const db = new DatabaseSync(process.env.DB_FILE || 'dashboard.sqlite')
+const dbFile=process.env.DB_FILE || 'dashboard.sqlite'
+const db = new DatabaseSync(dbFile)
 db.exec('CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, url TEXT, parent INTEGER REFERENCES items ON DELETE CASCADE, image TEXT)')
 const columns=db.prepare('PRAGMA table_info(items)').all().map(column=>column.name)
 if(!columns.includes('imageSource')) db.exec('ALTER TABLE items ADD COLUMN imageSource TEXT')
@@ -247,8 +248,12 @@ function inspectBackup(path){
       if(items.sql===legacy) row.imageSource=null
       if(items.sql===legacy || items.sql===unordered) row.position=null
       if(items.sql!==schema) row.backgroundColor=null
-      check(row.position===null || (Number.isSafeInteger(row.position) && row.position>0),'Invalid tile position.')
-      check(Number.isSafeInteger(row.id) && row.id>0 && row.id<Number.MAX_SAFE_INTEGER,'Invalid item ID.')
+      // Positions run 1..siblings, so maxItems bounds them too. IDs need
+      // headroom for a full dashboard of future inserts: a near-maximum ID
+      // would poison AUTOINCREMENT so every later insert fails. Accepted
+      // IDs near this limit are remapped on restore (see restoreDatabase).
+      check(row.position===null || (Number.isSafeInteger(row.position) && row.position>0 && row.position<=maxItems),'Invalid tile position.')
+      check(Number.isSafeInteger(row.id) && row.id>0 && row.id<=Number.MAX_SAFE_INTEGER-maxItems,'Invalid item ID.')
       check(row.image===null || row.image.length<500000,'Image too large.')
       validateFields(row,false,true)
       if(!children.has(row.parent)) children.set(row.parent,[])
@@ -277,13 +282,75 @@ function inspectBackup(path){
 
 function restoreDatabase(rows,appearance){
   const restore=db.prepare('INSERT INTO items(id,name,url,parent,image,imageSource,position,backgroundColor) VALUES (?,?,?,?,?,?,?,?)')
+  const maxId=rows.reduce((max,row)=>Math.max(max,row.id),0)
+  // Accepted IDs can still be too near the restore limit: filling the
+  // dashboard from there would generate IDs above it, so the next export
+  // would fail its own preview. Remap such restores to small sequential
+  // IDs (in original ID order, parents rewritten through the same map);
+  // ordinary restores keep their IDs unchanged.
+  const remapped=new Map()
+  const positions=new Map()
+  if(maxId>Number.MAX_SAFE_INTEGER-2*maxItems){
+    ;[...rows].sort((a,b)=>a.id-b.id).forEach((row,index)=>remapped.set(row.id,index+1))
+    // Display order is coalesce(position,id),id, so a NULL position sorts
+    // by ID: remapping a near-limit ID to a small one would move that tile
+    // ahead of siblings with explicit positions. Freeze each sibling
+    // group's original order as explicit one-based positions instead.
+    // They also make display order independent of insertion order, so
+    // rows can stay in traversal order (parents before children) here
+    // regardless of the order any other restore change inserts them in.
+    const groups=new Map()
+    for(const row of rows){
+      if(!groups.has(row.parent)) groups.set(row.parent,[])
+      groups.get(row.parent).push(row)
+    }
+    for(const group of groups.values()){
+      group.sort((a,b)=>(a.position??a.id)-(b.position??b.id)||a.id-b.id)
+        .forEach((row,index)=>positions.set(row.id,index+1))
+    }
+  }
+  const restoredId=id=>remapped.get(id)??id
   transaction(()=>{
     db.exec('DELETE FROM items')
     for(const {id,name,url,parent,image,imageSource,position,backgroundColor} of rows){
-      restore.run(id,name,url,parent,image,imageSource,position,backgroundColor)
+      restore.run(restoredId(id),name,url,parent===null?null:restoredId(parent),
+        image,imageSource,positions.get(id)??position,backgroundColor)
     }
     if(appearance) saveSettings.run(appearance.title,appearance.theme,appearance.tilesPerRow,appearance.linkTarget)
+    // DELETE never lowers sqlite_sequence, so reset it to the restored
+    // maximum (or clear it when empty). A previous dashboard's high IDs
+    // must not keep poisoning inserts after the restore.
+    db.exec("DELETE FROM sqlite_sequence WHERE name='items'")
+    const sequence=remapped.size||maxId
+    if(sequence) db.prepare("INSERT INTO sqlite_sequence(name,seq) VALUES ('items',?)").run(sequence)
   })
+}
+
+// Keep a few timestamped copies next to the database file so a restore can
+// be undone from the data directory. Best effort: a snapshot failure (full
+// or read-only volume) is logged but never blocks the confirmed restore,
+// and an in-memory database has no data directory to write to.
+function snapshotBeforeRestore(){
+  if(dbFile===':memory:') return
+  const {dir,name}=parse(dbFile)
+  const prefix=name+'.pre-restore-'
+  const stamp=new Date().toISOString().replaceAll(':','-')
+  const path=join(dir,prefix+stamp+'-'+randomUUID().slice(0,8)+'.sqlite')
+  const warn=error=>console.warn(JSON.stringify({event:'restore.snapshot_failed',error:error.message}))
+  try{
+    db.prepare('VACUUM INTO ?').run(path)
+  }catch(error){
+    // Remove any partial copy so it is not mistaken for a usable snapshot.
+    try{unlinkSync(path)}catch{}
+    return warn(error)
+  }
+  try{
+    chmodSync(path,0o600)
+    const snapshots=readdirSync(dir||'.')
+      .filter(file=>file.startsWith(prefix) && /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z-[0-9a-f]{8}\.sqlite$/.test(file.slice(prefix.length)))
+      .sort().reverse()
+    for(const old of snapshots.slice(3)) unlinkSync(join(dir,old))
+  }catch(error){warn(error)}
 }
 
 async function databaseRequest(action,req,res,json){
@@ -351,6 +418,7 @@ async function databaseRequest(action,req,res,json){
       const current=db.prepare('SELECT count(url) AS links, count(*)-count(url) AS folders FROM items').get()
       return json({...counts,appearance,current,token})
     }
+    snapshotBeforeRestore()
     restoreDatabase(rows,appearance)
     return json({...counts,appearance:readSettings.get()})
   }finally{release()}

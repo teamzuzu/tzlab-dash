@@ -132,7 +132,7 @@ add('Database','post','/api/database/preview','Review a backup',
   response('Backup details and confirmation token.',object({...totals,appearance:{...appearance,nullable:true},current:object(totals),token:string}),
     {...counts,appearance:settings,current:counts,token:'<confirmation token>'}),{requestBody:backup,errors:[...writeErrors,429]})
 add('Database','post','/api/database/import','Restore a backup',
-  'Use the same file and token as the preview. A change to the file or dashboard, or a server restart, requires a fresh preview. Download a backup first to keep your current data. Returns 429 while another database operation is running.',
+  'Use the same file and token as the preview. A change to the file or dashboard, or a server restart, requires a fresh preview. The server first saves a timestamped pre-restore snapshot beside the database file, keeping the three most recent. Download a backup first to keep your own copy. Returns 429 while another database operation is running.',
   response('Restored counts and settings.',object({...totals,appearance}),{...counts,appearance:settings}),{
     requestBody:backup,parameters:[{name:'X-Backup-Token',in:'header',required:true,schema:string,description:'Token from POST /api/database/preview.'}],
     errors:[...writeErrors,409,429],confirm:'Replace the entire shared dashboard with this backup? This cannot be undone.'})

@@ -456,13 +456,13 @@ async function suggest(filename='',online=false,refresh=false,searchTerm=''){
         choices.push({image:'/icons/'+result.icon+'.svg',imageSource:'library'})
       }
       showImage(result.image,result.imageSource,choices)
-      const status=result.status==='unavailable'?provider+' unavailable':result.cached?'Cached result':'Best match'
+      const status=result.rateLimited?'Paid lookup limit reached':result.status==='unavailable'?provider+' unavailable':result.cached?'Cached result':'Best match'
       $('#hint').textContent=status+' · '+sourceNames[result.imageSource]+(choices.length>1?' · Select a logo to preview.':'')
     }else if(upload){
       $('#hint').textContent=result.status==='ai'?provider+' suggestion · Kept your upload.':'Kept your upload. Used local matching.'
     }else if(folder){
       showImage('/icons/'+result.icon+'.svg')
-      $('#hint').textContent=result.status==='unavailable'?provider+' unavailable. Used a local folder icon.':'Folder icon suggested.'
+      $('#hint').textContent=result.rateLimited?'Paid lookup limit reached. Used a local folder icon.':result.status==='unavailable'?provider+' unavailable. Used a local folder icon.':'Folder icon suggested.'
     }else if(editing && !image && result.icon==='local-tzlab-dash'){
       $('#hint').textContent='No matching logo found. Keeping the current tile.'
     }else if(imageSource){
@@ -473,7 +473,7 @@ async function suggest(filename='',online=false,refresh=false,searchTerm=''){
         direct:'No online logo found. Showing a local match.',
         ai:provider+' found no usable online logo. Showing a local icon.',
         offline:'Local match',
-        unavailable:provider+' unavailable. Used local matching.'
+        unavailable:result.rateLimited?'Paid lookup limit reached. Used local matching.':provider+' unavailable. Used local matching.'
       }[result.status]
     }
     const searchMessages={missing_key:'Search key unavailable.',private:'Search needs a public website.',

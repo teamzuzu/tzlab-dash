@@ -756,3 +756,142 @@ test('restore keeps the three newest pre-restore snapshots beside the database',
     assert.equal(snapshot.prepare('SELECT name FROM items WHERE id=?').get(marker.id).name,'Before restore')
   }finally{snapshot.close()}
 })
+
+test('a maximum-size stored image remains editable and larger images are rejected',async()=>{
+  const prefix='data:image/webp;base64,'
+  const image=prefix+'A'.repeat(500000-prefix.length)
+  const item=await add({name:'Large image',url:'https://large.example/',image})
+  assert.equal(item.image.length,500000)
+  const put=(id,body)=>fetch(base+'items/'+id,{method:'PUT',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  const renamed=await put(item.id,{...item,name:'Renamed large image'})
+  assert.equal(renamed.status,200)
+  assert.equal((await renamed.json()).image,image)
+  const post=body=>fetch(base+'items',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  assert.equal((await post({name:'Too large',url:'https://large.example/2',image:image+'A'})).status,400)
+  assert.equal((await post({name:'Padded',pad:'x'.repeat(512*1024)})).status,413)
+  // A near-cap image from an older backup restores and stays editable.
+  const legacyImage=prefix+'B'.repeat(499999-prefix.length)
+  const legacy=changeBackup(await backup(),
+    "UPDATE items SET image='"+legacyImage+"' WHERE id="+item.id)
+  assert.equal((await restore(legacy,(await preview(legacy)).token)).status,200)
+  const saved=(await items()).find(row=>row.id===item.id)
+  assert.equal(saved.image,legacyImage)
+  assert.equal((await put(item.id,{...saved,name:'Legacy renamed'})).status,200)
+  await fetch(base+'items/'+item.id,{method:'DELETE'})
+})
+
+test('aggregate stored-data budget blocks growth but allows non-growing edits',async()=>{
+  const existing=(await items()).find(item=>item.url && !item.image && !item.imageSource)
+  const prefix='data:image/webp;base64,'
+  const image=prefix+'A'.repeat(500000-prefix.length)
+  const db=new DatabaseSync(process.env.DB_FILE)
+  try{
+    const insert=db.prepare("INSERT INTO items(name,url,parent,image) VALUES ('Budget filler',?,NULL,?)")
+    db.exec('BEGIN')
+    for(let i=0;i<202;i++) insert.run('https://budget.example/'+i,image)
+    db.exec('COMMIT')
+  }finally{db.close()}
+  try{
+    const post=(path,body)=>fetch(base+path,{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    assert.equal((await post('items',{name:'One more',url:'https://budget.example/extra'})).status,400)
+    assert.equal((await post('bookmarks/import',
+      {entries:[{name:'Imported',url:'https://budget.example/import'}]})).status,400)
+    const put=changes=>fetch(base+'items/'+existing.id,{method:'PUT',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({...existing,...changes})})
+    assert.equal((await put({name:existing.name})).status,200)
+    assert.equal((await put({name:existing.name+'x'})).status,400)
+    // Export still works, but the over-budget backup cannot be restored.
+    assert.equal((await upload('preview',await backup())).status,400)
+  }finally{
+    const cleanup=new DatabaseSync(process.env.DB_FILE)
+    try{cleanup.exec("DELETE FROM items WHERE name='Budget filler'")}
+    finally{cleanup.close()}
+  }
+})
+
+test('half-page rows are bounded by page usage so an exported backup restores again',async()=>{
+  // Regression: rows just over half a SQLite page occupy a whole leaf
+  // page each, so the 96 MiB logical budget alone allowed about 70 MiB
+  // of these links to export as a 137 MiB backup that preview then
+  // rejected as over the 128 MiB restore limit.
+  const existingLinks=(await items()).filter(item=>item.url).length
+  let imported=0,rejected
+  try{
+    for(let batch=0;batch<8 && !rejected;batch++){
+      const entries=Array.from({length:5000},(_,index)=>({name:'Site',
+        url:'https://example.org/'+batch+'/'+index+'/'+'a'.repeat(2070)}))
+      const result=await fetch(base+'bookmarks/import',{method:'POST',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({entries})})
+      if(result.status===200) imported+=(await result.json()).links
+      else rejected=result
+    }
+    assert.ok(rejected,'the page budget never rejected an import')
+    assert.equal(rejected.status,400)
+    assert.match((await rejected.json()).error,/too large to back up/)
+    assert.ok(imported>=25000,'imports were rejected well below the page budget')
+    const data=await backup()
+    assert.ok(data.length>100*1024*1024,'export is not near the restore limit')
+    assert.ok(data.length<=128*1024*1024,'export exceeds the 128 MiB restore limit')
+    // Preview immediately after export, then restore the same file: a
+    // backup the dashboard produces must always be restorable, with no
+    // spurious 429 from the export that just finished.
+    const reviewed=await preview(data)
+    assert.equal(reviewed.links,existingLinks+imported)
+    const restored=await restore(data,reviewed.token)
+    assert.equal(restored.status,200)
+    assert.equal((await restored.json()).links,reviewed.links)
+  }finally{
+    const cleanup=new DatabaseSync(process.env.DB_FILE)
+    try{cleanup.exec('PRAGMA foreign_keys=OFF; DELETE FROM items WHERE length(url)>2000')}
+    finally{cleanup.close()}
+  }
+})
+
+test('a near-budget export with links interleaved across folders restores again',async()=>{
+  // Regression: backup inspection walks the tree folder by folder, so
+  // reinserting rows in that order interleaves IDs from different
+  // folders. The resulting page splits grew this valid 116 MiB export
+  // past the 120 MiB page budget on restore, even though preview had
+  // accepted it. Restore must insert in ascending ID order, packing
+  // pages as they were when the dashboard was created and exported.
+  // Positions are stored values, set here in reverse ID order within
+  // each folder; insertion order must not change them or the display
+  // order they define.
+  try{
+    const db=new DatabaseSync(process.env.DB_FILE)
+    try{
+      const insert=db.prepare('INSERT INTO items(id,name,url,parent,position) VALUES (?,?,?,?,?)')
+      db.exec('PRAGMA foreign_keys=OFF; BEGIN; DELETE FROM items')
+      for(let id=1;id<=10;id++) insert.run(id,'Folder',null,null,11-id)
+      for(let i=0;i<89000;i++){
+        insert.run(11+i,'Site','https://example.org/'+i+'/'+'a'.repeat(1040),1+(i%10),8900-Math.floor(i/10))
+      }
+      db.exec('COMMIT')
+    }finally{db.close()}
+    const data=await backup()
+    assert.ok(data.length>110*1024*1024,'export is not near the page budget')
+    assert.ok(data.length<=120*1024*1024,'export exceeds the page budget')
+    const reviewed=await preview(data)
+    assert.deepEqual({folders:reviewed.folders,links:reviewed.links},{folders:10,links:89000})
+    const restored=await restore(data,reviewed.token)
+    assert.equal(restored.status,200)
+    assert.equal((await restored.json()).links,89000)
+    const check=new DatabaseSync(process.env.DB_FILE,{readOnly:true})
+    try{
+      const mismatched=check.prepare(`SELECT count(*) AS count FROM items WHERE
+        (id<=10 AND (url IS NOT NULL OR parent IS NOT NULL OR position!=11-id)) OR
+        (id>10 AND (parent!=1+((id-11)%10) OR position!=8900-(id-11)/10))`).get().count
+      assert.equal(mismatched,0)
+      const order=check.prepare('SELECT id FROM items WHERE parent=1 ORDER BY coalesce(position,id),id').all()
+      assert.equal(order.length,8900)
+      assert.equal(order[0].id,89001)
+      assert.equal(order.at(-1).id,11)
+    }finally{check.close()}
+  }finally{
+    const cleanup=new DatabaseSync(process.env.DB_FILE)
+    try{cleanup.exec('PRAGMA foreign_keys=OFF; DELETE FROM items')}finally{cleanup.close()}
+  }
+})

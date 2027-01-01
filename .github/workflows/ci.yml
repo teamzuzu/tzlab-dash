@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: docker compose config --quiet
+      - name: Lint workflows
+        run: |
+          if command -v actionlint >/dev/null; then
+            actionlint
+          else
+            go install github.com/rhysd/actionlint/cmd/actionlint@latest
+            "$(go env GOPATH)/bin/actionlint"
+          fi

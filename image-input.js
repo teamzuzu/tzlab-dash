@@ -13,9 +13,10 @@ function vector(bytes){
     'fill-rule stroke stroke-width stroke-linecap stroke-linejoin stroke-opacity').split(' '))
   const parser=new SaxesParser()
   let xml='',count=0,depth=0
+  parser.on('error',()=>{throw Error('unsafe_svg')})
   parser.on('doctype',()=>{throw Error('unsafe_svg')})
   parser.on('opentag',({name,attributes})=>{
-    if(!tags.has(name) || (!count && name!=='svg') || ++count>1024 || ++depth>32) throw Error('unsafe_svg')
+    if(!tags.has(name) || (!count && name!=='svg') || (count && !depth) || ++count>1024 || ++depth>32) throw Error('unsafe_svg')
     xml+='<'+name
     for(const [key,value] of Object.entries(attributes)){
       if(!attrs.has(key)) continue
@@ -31,6 +32,7 @@ function vector(bytes){
 
 // ICO entries are either embedded PNGs or bottom-up DIB bitmaps with an AND mask.
 function ico(bytes){
+  if(bytes.length<6) return null
   const count=bytes.readUInt16LE(4)
   if(!count || count>128 || bytes.length<6+16*count) return null
   const entries=[]
@@ -58,9 +60,12 @@ function ico(bytes){
       if(step===4 && data[pos+3]) alpha=true
       rgba[dest+3]=step===4?data[pos+3]:0
     }
-    if(!alpha) for(let y=0;y<height;y++) for(let x=0;x<width;x++){
-      const bits=data[mask+y*maskStride+(x>>3)]
-      rgba[((height-y-1)*width+x)*4+3]=(bits & (128>>(x%8)))?0:255
+    if(!alpha){
+      if(mask+height*maskStride>data.length) continue
+      for(let y=0;y<height;y++) for(let x=0;x<width;x++){
+        const bits=data[mask+y*maskStride+(x>>3)]
+        rgba[((height-y-1)*width+x)*4+3]=(bits & (128>>(x%8)))?0:255
+      }
     }
     return {bytes:rgba,raw:{width,height,channels:4}}
   }
@@ -73,7 +78,7 @@ export function imageInput(bytes,type){
   if(type==='image/webp' && bytes.toString('ascii',0,4)==='RIFF' && bytes.toString('ascii',8,12)==='WEBP') input={bytes}
   if(type==='image/svg+xml') input={bytes:vector(bytes)}
   if(['image/x-icon','image/vnd.microsoft.icon','application/octet-stream','image/ico'].includes(type) &&
-    bytes.readUInt32LE(0)===65536) input=ico(bytes)
+    bytes.length>=4 && bytes.readUInt32LE(0)===65536) input=ico(bytes)
   if(!input) return null
   return sharp(input.bytes,{raw:input.raw,limitInputPixels:2048*2048,failOn:'warning'})
 }

@@ -203,3 +203,17 @@ test('client disconnect aborts pending provider work',async t=>{
   assert.equal(retry.status,200)
   assert.equal((await retry.json()).status,'ai')
 })
+
+test('provider keys are trimmed and oversized AI responses log too_large',async t=>{
+  configure(t,{GEMINI_API_KEY:'  trimmed-key\n',...limits(10,10,10)})
+  let seenKey
+  t.mock.method(globalThis,'fetch',async(_url,options)=>{
+    seenKey=options.headers['x-goog-api-key']
+    return new Response('x'.repeat(1024*1024+1),{headers:{'Content-Type':'application/json'}})
+  })
+  const result=await suggest(upload)
+  assert.equal(seenKey,'trimmed-key')
+  assert.equal(result.status,'unavailable')
+  const logs=console.log.mock.calls.map(call=>JSON.parse(call.arguments[0]))
+  assert.equal(logs.at(-1).reason,'too_large')
+})

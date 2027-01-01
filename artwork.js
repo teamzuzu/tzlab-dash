@@ -70,9 +70,9 @@ async function searchThumbnails(provider,query,signal){
   const brave=provider==='brave'
   const endpoint=new URL(brave?'https://api.search.brave.com/res/v1/images/search':'https://serpapi.com/search.json')
   const headers={Accept:'application/json'}
-  if(brave) headers['X-Subscription-Token']=process.env.BRAVE_SEARCH_API_KEY
+  if(brave) headers['X-Subscription-Token']=process.env.BRAVE_SEARCH_API_KEY.trim()
   endpoint.search=new URLSearchParams(brave?{q:query,count:10,safesearch:'strict'}:
-    {engine:'google_images',q:query,safe:'active',api_key:process.env.SERPAPI_API_KEY})
+    {engine:'google_images',q:query,safe:'active',api_key:process.env.SERPAPI_API_KEY.trim()})
   const response=await fetch(endpoint.href,{headers,signal,redirect:'error'})
   if(!response.ok){
     await response.body?.cancel()

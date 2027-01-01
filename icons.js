@@ -1,6 +1,6 @@
 import {publicDomain,readLimited} from './discovery.js'
 import {findArtwork} from './artwork.js'
-import {randomUUID} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
 import {sites} from './public/sites.js'
 import {readFileSync,readdirSync} from 'node:fs'
 const root = new URL('./node_modules/',import.meta.url)
@@ -214,8 +214,10 @@ async function post(url,headers,body,trace,signal){
     body:JSON.stringify(body)
   })
   trace.httpStatus=response.status
+  let tooLarge=false
   const text=await readLimited(response,1024*1024).then(bytes=>bytes.toString('utf8')).catch(error=>{
     if(signal?.aborted) throw signal.reason
+    if(error?.message==='too_large') tooLarge=true
     return null
   })
   let parsed=null
@@ -228,6 +230,7 @@ async function post(url,headers,body,trace,signal){
     const reasons={400:'bad_request',401:'unauthorized',403:'forbidden',404:'not_found',429:'rate_limited'}
     throw new SuggestionError(reasons[response.status] || 'http_error')
   }
+  if(tooLarge) throw new SuggestionError('too_large')
   if(!parsed) throw new SuggestionError('invalid_json')
   return parsed
 }
@@ -241,7 +244,7 @@ async function gemini(prompt,image,trace,signal){
   }
   const result=await post(
     'https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',
-    {'x-goog-api-key':process.env.GEMINI_API_KEY},
+    {'x-goog-api-key':process.env.GEMINI_API_KEY.trim()},
     {
       contents:[{role:'user',parts}],
       generationConfig:{
@@ -273,7 +276,7 @@ async function openai(prompt,image,trace,signal){
   const content=[{type:'input_text',text:prompt}]
   for(const value of [image].flat().filter(Boolean)) content.push({type:'input_image',image_url:value,detail:'low'})
   const result=await post('https://api.openai.com/v1/responses',
-    {Authorization:'Bearer '+process.env.OPENAI_API_KEY},
+    {Authorization:'Bearer '+process.env.OPENAI_API_KEY.trim()},
     {model:trace.model,store:false,input:[{role:'user',content}],text:{format:{type:'json_object'}}},trace,signal
   )
   if(result?.status==='incomplete') throw new SuggestionError('incomplete')
@@ -333,8 +336,8 @@ export async function suggest({name='',url,image,kind='link',online=false,refres
     searchTerm=''
     verify=false
   }
-  const cacheKey=!image && JSON.stringify(folder?[provider,model,kind,name]
-    :[provider,model,host,name,searchProvider,searchTerm,verify])
+  const cacheKey=!image && createHash('sha256').update(JSON.stringify(folder?[provider,model,kind,name]
+    :[provider,model,host,name,searchProvider,searchTerm,verify])).digest('hex')
   const cached=cacheKey && suggestions.get(cacheKey)
   if(!refresh && cached?.expires>now()){
     return finish({...cached.response,cached:true},{selectedBy:'cache'})

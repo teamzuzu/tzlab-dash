@@ -64,13 +64,16 @@ function artwork(item,face){
     if(src==='/icons/google.svg') logo.style.background='conic-gradient(from -44deg,#ea4335 0 24%,#4285f4 24% 50%,#34a853 50% 78%,#fbbc05 78% 95%,#ea4335 95%)'
     if(src==='/icons/figma.svg') logo.style.background='linear-gradient(#ff6350 33%,#9280ff 33% 66%,#15cd99 66%)'
     face.append(logo)
-  }else if(!item.url && !colour){
+  }else if(!item.url){
     face.classList.add('collection')
     const mini=el('section','mini')
     for(const child of children(item.id).slice(0,4)){
       const box=el('div')
       if(child.url || child.image) artwork(child,box)
-      else box.textContent='📁'
+      else{
+        box.textContent='📁'
+        if(child.backgroundColor) box.style.background=child.backgroundColor
+      }
       mini.append(box)
     }
     face.append(mini.childElementCount?mini:el('span','','📁'))
@@ -210,9 +213,9 @@ for(const [name,hex] of Object.entries(presets)){
 function previewTile(){
   const preview=$('#tile-preview')
   preview.replaceChildren()
-  preview.hidden=!image && (folder || !backgroundColor)
+  preview.hidden=!image && !backgroundColor
   if(preview.hidden)return
-  if(folder){
+  if(folder && image && !backgroundColor){
     const img=el('img')
     img.src=image
     preview.append(img)
@@ -377,7 +380,6 @@ function setType(value){
   $('#folder').classList.toggle('active',folder)
   $('#link').classList.toggle('active',!folder)
   $('#address').hidden=folder
-  $('#tile-colours').hidden=folder
   previewTile()
   $('#editor h2').textContent=(editing?'Edit ':'Add ')+(folder?'folder':'link')
 }
@@ -561,7 +563,7 @@ $('#editor form').onsubmit=async e=>{
       (editing.imageSource==='chrome-favicon' || (title.value===editing.name && address()===editing.url))
     await api(editing?'items/'+editing.id:'items',editing?'PUT':'POST',{
       name:title.value,url:address(),parent,image:keepImage?editing.image:image,imageSource:keepImage?editing.imageSource:imageSource,
-      position:reposition?position:undefined,backgroundColor:folder?null:backgroundColor
+      position:reposition?position:undefined,backgroundColor
     })
     dialog.close()
     search.value=''

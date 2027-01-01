@@ -143,7 +143,7 @@ function validateFields({name,url,image,imageSource,backgroundColor},suggestion=
     const parsed=new URL(url)
     check(!parsed.username && !parsed.password,'Remove credentials from the website address')
   }
-  check(backgroundColor===null || (url && typeof backgroundColor==='string' && /^#[0-9a-f]{6}$/i.test(backgroundColor)),'Invalid link background colour')
+  check(backgroundColor===null || (typeof backgroundColor==='string' && /^#[0-9a-f]{6}$/i.test(backgroundColor)),'Invalid tile background colour')
   check(typeof image!=='string' || Buffer.byteLength(image)<=maxImageBytes,'Image too large.')
   const isIcon=!suggestion && typeof image==='string' && image.startsWith('/icons/') && image.endsWith('.svg') && files.has(image.slice(7,-4))
   check(image===null || isIcon || (typeof image==='string' && /^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/]+=*$/.test(image)),'Invalid image')

@@ -552,6 +552,29 @@ test('missing matches and old globe suggestions use the dashboard logo without o
   assert.equal(matchedImage({...item,image:'/icons/topic-globe.svg',imageSource:'library'}),undefined)
 })
 
+test('route hardening rejects invalid item IDs, non-GET icon requests and non-object JSON',async t=>{
+  process.env.DB_FILE=':memory:'
+  const {server}=await import('./server.js?route-hardening')
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  t.after(()=>server.close())
+  const base='http://127.0.0.1:'+server.address().port
+  assert.equal((await fetch(base+'/icons/local-video.svg',{method:'POST'})).status,405)
+  for(const badId of ['0','9999999999999999999999']){
+    assert.equal((await fetch(base+'/api/items/'+badId,{method:'DELETE'})).status,404)
+    assert.equal((await fetch(base+'/api/items/'+badId,{method:'PATCH',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({parent:null,position:1})})).status,404)
+    assert.equal((await fetch(base+'/api/items/'+badId,{method:'PUT',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Test'})})).status,404)
+  }
+  assert.equal((await fetch(base+'/api/items/0')).status,405)
+  assert.equal((await fetch(base+'/api/items',{method:'POST',
+    headers:{'Content-Type':'Application/JSON ; charset=utf-8'},body:JSON.stringify({name:'Case'})})).status,201)
+  for(const body of ['null','[]','42','"text"']){
+    assert.equal((await fetch(base+'/api/items',{method:'POST',
+      headers:{'Content-Type':'application/json'},body})).status,400)
+  }
+})
+
 test('only automatic Chrome thumbnails yield to bundled SVGs',()=>{
   const link={name:'Grafana',url:'https://monitoring.example',image:'data:image/webp;base64,AAAA'}
   assert.equal(matchedImage({...link,imageSource:'chrome-favicon'}),'/icons/local-grafana.svg')

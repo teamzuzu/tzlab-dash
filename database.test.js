@@ -1,7 +1,7 @@
 import {test,before,after} from 'node:test'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
-import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
+import {ReadStream,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
@@ -74,6 +74,20 @@ test('SQLite restore preserves nested bookmarks, images and IDs, including backu
   assert.deepEqual(await items(),original)
   const next=await add({name:'New folder'})
   assert.ok(next.id>original.at(-1).id)
+})
+
+test('an export can be previewed immediately even when the final file read is slow',async t=>{
+  // Let the client receive all SQLite bytes before the stream reports EOF.
+  const push=ReadStream.prototype.push
+  t.mock.method(ReadStream.prototype,'push',function(chunk,...args){
+    if(chunk===null && this.path?.endsWith('backup.sqlite')){
+      setTimeout(()=>push.call(this,null),100)
+      return false
+    }
+    return push.call(this,chunk,...args)
+  })
+  const data=await backup()
+  await preview(data)
 })
 
 test('restore requires confirmation of the same backup and unchanged dashboard',async()=>{

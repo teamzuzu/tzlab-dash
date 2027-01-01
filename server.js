@@ -10,7 +10,7 @@ import {fileURLToPath} from 'node:url'
 if(existsSync('.env')) process.loadEnvFile()
 import {createServer} from 'node:http'
 import {DatabaseSync} from 'node:sqlite'
-import {readFile,mkdtemp,open,rm,stat} from 'node:fs/promises'
+import {readFile,mkdtemp,open,rm} from 'node:fs/promises'
 import {sites} from './public/sites.js'
 import openapi from './public/openapi.js'
 
@@ -316,10 +316,11 @@ async function databaseRequest(action,req,res,json){
     if(exporting){
       db.prepare('VACUUM INTO ?').run(path)
       const stamp=new Date().toISOString().slice(0,19).replaceAll(':','-')
+      // Let Node frame the stream. With Content-Length the client can
+      // finish before the final EOF read and hit a busy slot on preview.
       res.writeHead(200,{...securityHeaders,
         'Content-Type':'application/vnd.sqlite3',
         'Content-Disposition':'attachment; filename="tzlab-dash-'+stamp+'.sqlite"',
-        'Content-Length':(await stat(path)).size,
         'Cache-Control':'no-store'
       })
       return await pipeline(createReadStream(path),res)

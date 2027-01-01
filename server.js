@@ -117,7 +117,8 @@ const maxStoredBytes=96*1024*1024
 // so an exported backup stays small enough to restore again.
 const maxDatabaseBytes=120*1024*1024
 async function readJSON(req,limit=maxBodyBytes){
-  check(req.headers['content-type']?.split(';')[0]==='application/json','Expected JSON',415)
+  const contentType=req.headers['content-type']?.split(';')[0].trim().toLowerCase()
+  check(contentType==='application/json','Expected JSON',415)
   // Count bytes, not UTF-16 code units, so multibyte text cannot expand
   // the request well past the documented limit.
   const chunks=[]
@@ -127,7 +128,9 @@ async function readJSON(req,limit=maxBodyBytes){
     check(size<limit,'Request too large',413)
     chunks.push(part)
   }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8')) || {}
+  const parsed=JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  check(parsed && typeof parsed==='object' && !Array.isArray(parsed),'Invalid JSON object')
+  return parsed
 }
 function validateFields({name,url,image,imageSource,backgroundColor},suggestion=false,legacy=false){
   // legacy is true for a whole restored row, or {name,url} naming the exact
@@ -458,7 +461,8 @@ async function databaseRequest(action,req,res,json){
       return await pipeline(createReadStream(path),res)
     }
 
-    check(req.headers['content-type']==='application/octet-stream','Expected a SQLite file.',415)
+    const contentType=req.headers['content-type']?.split(';')[0].trim().toLowerCase()
+    check(contentType==='application/octet-stream','Expected a SQLite file.',415)
     check(Number(req.headers['content-length']||0)<=importLimit,'Backup exceeds 128 MiB.',413)
     const hash=createHash('sha256').update(instance)
     const file=await open(path,'wx',0o600)
@@ -606,6 +610,7 @@ export const server = createServer(async (req,res)=>{
     if(path==='/api/icons' && req.method==='GET') return json(iconCatalog)
     const icon=path.match(/^\/icons\/([a-z0-9_-]+)\.svg$/)?.[1]
     if(files.has(icon)){
+      check(req.method==='GET','Method not allowed',405)
       const svg=await readFile(files.get(icon))
       res.writeHead(200,{...securityHeaders,
         'Content-Type':'image/svg+xml',
@@ -643,17 +648,21 @@ export const server = createServer(async (req,res)=>{
       res.writeHead(200,{...securityHeaders,'Content-Type':types[file.split('.').pop()]})
       return res.end(data)
     }
-    const id = Number(route[1])
-    if(!suggestion && req.method==='GET' && !route[1]){
+    const hasId = route[1]!==undefined
+    const id = hasId ? Number(route[1]) : 0
+    if(!suggestion && req.method==='GET' && !hasId){
       const items=listItems.all()
       for(const item of items) item.matchedImage=matchedImage(item)
       return json(items)
     }
-    if(req.method==='DELETE' && id){
+    if(hasId && ['PUT','PATCH','DELETE'].includes(req.method)){
+      check(Number.isSafeInteger(id) && id>=1,'Item missing',404)
+    }
+    if(req.method==='DELETE' && hasId){
       check(db.prepare('DELETE FROM items WHERE id=?').run(id).changes,'Item missing',404)
       return json({deleted:id})
     }
-    if(req.method==='PATCH' && id){
+    if(req.method==='PATCH' && hasId){
       const {parent,position,destination}=await readJSON(req,2048)
       const item=find.get(id)
       check(item,'Item missing',404)
@@ -675,7 +684,7 @@ export const server = createServer(async (req,res)=>{
       transaction(()=>placeItem(id,parent,position))
       return json({id,parent,position})
     }
-    check(id ? req.method==='PUT' : req.method==='POST' && !route[1],'Method not allowed',405)
+    check(hasId ? req.method==='PUT' : req.method==='POST' && !hasId,'Method not allowed',405)
     const body=await readJSON(req)
     const item=id?find.get(id):null
     const {name="",url=null,parent=item?.parent ?? null,image=null,imageSource=null,kind="link"}=body
